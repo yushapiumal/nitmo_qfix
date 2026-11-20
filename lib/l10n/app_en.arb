@@ -95,7 +95,7 @@
     "description": "Contact administrator msg txt"
   },
 
-  "customerService": "Customer Service",
+  "customerService": "Add New CSR",
   "@customerService":{
     "description": "Menu customerService"
   },

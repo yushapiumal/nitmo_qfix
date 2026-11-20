@@ -57,6 +57,7 @@ class DefaultFirebaseOptions {
     appId: '1:58727645973:android:56ce88959b29ccfc569f1c',
     messagingSenderId: '58727645973',
     projectId: 'queuefix-d8ec5',
+    databaseURL: 'https://queuefix-d8ec5-default-rtdb.firebaseio.com',
     storageBucket: 'queuefix-d8ec5.appspot.com',
   );
 }

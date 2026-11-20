@@ -1,0 +1,16 @@
+{
+  "rules": {
+    ".read": true,
+    ".write": true,
+    "vijaya_holding": {
+      "items": {
+        ".indexOn": ["timestamp", "created_at", "item_name", "sku"]
+      }
+    },
+    "wijaya_holding": {
+      "items": {
+        ".indexOn": ["timestamp", "created_at", "item_name", "sku"]
+      }
+    }
+  }
+}

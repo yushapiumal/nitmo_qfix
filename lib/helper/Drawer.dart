@@ -5,6 +5,7 @@ import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/screens/aboutScreen/aboutScreen.dart';
 import 'package:qfix_nitmo_new/screens/addNewCsrScreen/addNewCsrScreen.dart';
 import 'package:qfix_nitmo_new/screens/attendanceScreen/attendanceScreen.dart';
+import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
 import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
 import 'package:qfix_nitmo_new/screens/manageStoreScreen/checkStoreScreen.dart';
 import 'package:qfix_nitmo_new/screens/profileScreen/profileScreen.dart';
@@ -142,37 +143,35 @@ class _CustomDrawerState extends State<CustomDrawer> {
                 // ),
               ),
               ListTile(
-                  leading: const Icon(Icons.person_pin_circle_rounded,
+                  leading: const Icon(Icons.dashboard_outlined,
+                      color: Colors.black),
+                  title: const Text("Dash"),
+                  onTap: () {
+                    Navigator.popAndPushNamed(
+                        context, DashScreen.routeName);
+                  }),
+              ListTile(
+                  leading: const Icon(Icons.add,
                       color: Colors.black),
                   title: Text(AppLocalizations.of(context)!.customerService),
                   onTap: () {
                     Navigator.popAndPushNamed(
                         context, AddNewCSRScreen.routeName);
                   }),
-              // ListTile(
-              //     leading: const Icon(Icons.description_outlined, color: Colors.black),
-              //     title: const Text("New GIN"),
-              //     // Groot Issue Note
-              //     onTap: () {
-              //       if (ginAccess) {
-              //         Navigator.popAndPushNamed(
-              //             context, ManageGINScreen.routeName);
-              //       } else {
-              //         apiService.showToast(AppLocalizations.of(context)!.permissionError);
-              //       }
-              //     }),
-              // ListTile(
-              //     leading: const Icon(Icons.edit_note_rounded, color: Colors.black),
-              //     title: const Text("New GRN"),
-              //     // Groot receive Note
-              //     onTap: () {
-              //       if (grnAccess) {
-              //         Navigator.popAndPushNamed(
-              //             context, ManageGRNScreen.routeName);
-              //       } else {
-              //         apiService.showToast(AppLocalizations.of(context)!.permissionError);
-              //       }
-              //     }),
+             
+          
+                  ListTile(
+                  leading: const Icon(Icons.store, color: Colors.black),
+                  title: const Text("Quotation/Invoice"),
+                  onTap: () {
+                    if (checkStoreAccess) {
+                      Navigator.popAndPushNamed(
+                          context, QuatationOrInvoice.routeName);
+                    } else {
+                      apiService.showToast(
+                          AppLocalizations.of(context)!.permissionError);
+                    }
+                  }),       
               ListTile(
                   leading: const Icon(Icons.store, color: Colors.black),
                   title: Text(AppLocalizations.of(context)!.inventoryControl),
@@ -185,20 +184,6 @@ class _CustomDrawerState extends State<CustomDrawer> {
                           AppLocalizations.of(context)!.permissionError);
                     }
                   }),
-                  ListTile(
-                  leading: const Icon(Icons.store, color: Colors.black),
-                  title: const Text("Quotation/Invoice"),
-                  onTap: () {
-                    if (checkStoreAccess) {
-                      Navigator.popAndPushNamed(
-                          context, QuatationOrInvoice.routeName);
-                    } else {
-                      apiService.showToast(
-                          AppLocalizations.of(context)!.permissionError);
-                    }
-                  }),
-
-
               ListTile(
                   leading:
                       const Icon(Icons.access_time_outlined, color: Colors.black),
@@ -305,6 +290,22 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   ),
                 ),
               ),
+              ListTile(
+                  leading: const Icon(
+                    Icons.dashboard_outlined,
+                    color: Colors.black,
+                    size: 35,
+                  ),
+                  title: const Text(
+                    "Dash",
+                    style: TextStyle(
+                      fontSize: 18,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.popAndPushNamed(
+                        context, DashScreen.routeName);
+                  }),
               ListTile(
                   leading: const Icon(
                     Icons.person_pin_circle_rounded,

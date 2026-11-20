@@ -1,20 +1,38 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:barcode_scan2/barcode_scan2.dart';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
+import 'package:fluttertoast/fluttertoast.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
-import 'package:qfix_nitmo_new/screens/manageStoreScreen/checkStoreScreen.dart';
-import 'package:qfix_nitmo_new/widgets/widgets.dart';
-
+import 'package:path_provider/path_provider.dart';
+import 'package:qfix_nitmo_new/screens/addNewItemScreen/cropImageScreen.dart';
+import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
+import 'package:qfix_nitmo_new/helper/image_compress_helper.dart';
+import 'package:qfix_nitmo_new/helper/firebase_storage_helper.dart';
+import 'package:qfix_nitmo_new/helper/items_storage_helper.dart';
+import 'package:qfix_nitmo_new/helper/suggestions_helper.dart';
+import 'package:qfix_nitmo_new/helper/sku_generator_helper.dart';
 
 class MobileNewItemScreen extends StatefulWidget {
-  const MobileNewItemScreen({Key? key}) : super(key: key);
+  final Map<String, dynamic>? itemToEdit;
+  final String? editKey;
+  final bool isClone;
+
+  const MobileNewItemScreen({
+    Key? key,
+    this.itemToEdit,
+    this.editKey,
+    this.isClone = false,
+  }) : super(key: key);
 
   @override
   State<MobileNewItemScreen> createState() => _MobileNewItemScreenState();
@@ -24,498 +42,1621 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
     with SingleTickerProviderStateMixin {
   AnimationController? _animationController;
   final LocalStorage storage = LocalStorage('qfix');
-  APIService apiService = APIService();
+  final APIService apiService = APIService();
   final formKey = GlobalKey<FormState>();
+  final ImagePicker _picker = ImagePicker();
 
-  String errorText = "";
-  TextEditingController itemCodeController = TextEditingController();
-  TextEditingController categoryController = TextEditingController();
-  TextEditingController subCategoryController = TextEditingController();
-  TextEditingController itemNameController = TextEditingController();
-  TextEditingController itemDetailController = TextEditingController();
-  TextEditingController itemLocationController = TextEditingController();
-  TextEditingController itemMaxController = TextEditingController();
-  TextEditingController itemMinController = TextEditingController();
-  TextEditingController itemReorderController = TextEditingController();
+  // Photo
+  File? _selectedImageFile;
+  String? _base64Image;
+
+  // Text controllers
+  final TextEditingController itemCodeController = TextEditingController(); // SKU
+  final TextEditingController itemNameController = TextEditingController();
+  final TextEditingController quantityController = TextEditingController();
+  final TextEditingController priceController = TextEditingController();
+  final TextEditingController workInPriceController = TextEditingController();
+  final TextEditingController priorityPriceController = TextEditingController();
+  final TextEditingController technicianPriceController = TextEditingController();
+  final TextEditingController categoryController = TextEditingController();
+  final TextEditingController modelController = TextEditingController();
+  final TextEditingController subCategoryController = TextEditingController();
+  final TextEditingController optionsController = TextEditingController(); // Item Options
+  final TextEditingController itemDetailController = TextEditingController();
+  final TextEditingController itemLocationController = TextEditingController();
+
+  // FocusNodes
+  final FocusNode itemCodeFocusNode = FocusNode();
+  final FocusNode itemNameFocusNode = FocusNode();
+  final FocusNode quantityFocusNode = FocusNode();
+  final FocusNode priceFocusNode = FocusNode();
+  final FocusNode workInPriceFocusNode = FocusNode();
+  final FocusNode priorityPriceFocusNode = FocusNode();
+  final FocusNode technicianPriceFocusNode = FocusNode();
+  final FocusNode categoryFocusNode = FocusNode();
+  final FocusNode modelFocusNode = FocusNode();
+  final FocusNode subCategoryFocusNode = FocusNode();
+  final FocusNode optionsFocusNode = FocusNode();
+  final FocusNode itemLocationFocusNode = FocusNode();
+
+  // Suggestions sets loaded from DB for ALL fields
+  final Set<String> _skuSuggestions = {};
+  final Set<String> _nameSuggestions = {};
+  final Set<String> _quantitySuggestions = {};
+  final Set<String> _priceSuggestions = {};
+  final Set<String> _workInPriceSuggestions = {};
+  final Set<String> _priorityPriceSuggestions = {};
+  final Set<String> _technicianPriceSuggestions = {};
+  final Set<String> _categorySuggestions = {};
+  final Set<String> _modelSuggestions = {};
+  final Set<String> _subCategorySuggestions = {};
+  final Set<String> _optionsSuggestions = {};
+  final Set<String> _locationSuggestions = {};
+  final Set<String> _descriptionSuggestions = {};
+
   String uomDropdownValue = "Please select uom";
-  var uomList = ['Pcs', 'Ft', 'Kg', 'g', 'Ltr', 'L'];
-  bool showError = false;
+  final List<String> uomList = ['None', 'Pcs', 'Ft', 'Kg', 'g', 'Ltr', 'L'];
   bool itemSelected = false;
-  final bool _valItemCode = false;
-  final bool _valItemName = false;
-  final bool _valItemLocation = false;
-  final bool _valItemDetail = false;
-  final bool _valItemMax = false;
-  final bool _valItemMin = false;
-  final bool _valItemReorder = false;
   bool btnDisable = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _animationController = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 2000));
-  }
+  // Item Addition Timer & Today's Count
+  Timer? _itemTimer;
+  int _secondsElapsed = 0;
+  int _todayItemCount = 0;
 
-  @override
-  void dispose() {
-    _animationController!.dispose();
+  bool get isEditMode => widget.itemToEdit != null && !widget.isClone;
 
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return WillPopScope(
-      onWillPop: () async => false,
-      child: Scaffold(
-        backgroundColor: ColorsRes.backgroundColor,
-        appBar: AppBar(
-          leading: IconButton(
-            icon: const Icon(
-              Icons.arrow_back,
-            ),
-            onPressed: () {
-               Navigator.of(context).pop();
-             // Navigator.popAndPushNamed(context, CheckStoreScreen.routeName);
-            },
-          ),
-          shadowColor: Colors.transparent,
-          title: Text(
-            AppLocalizations.of(context)!.addNewItem,
-            style: const TextStyle(
-              letterSpacing: 4,
-            ),
-          ),
-          bottom: const PreferredSize(
-            preferredSize: Size(50, 5),
-            child: Divider(
-              color: ColorsRes.greyColor,
-              height: 2.3,
-            ),
-          ),
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-        ),
-        body: Container(
-          margin: const EdgeInsets.only(top: 20),
-          child: showBody(),
-        ),
-      ),
-    );
-  }
-
-  Widget itemCode() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: textField(
-          itemCodeController,
-          AppLocalizations.of(context)!.itemCode,
-          AppLocalizations.of(context)!.itemCodeError,
-          TextInputType.text,
-          FilteringTextInputFormatter.allow(RegExp("[0-9a-zA-Z]")),
-          formKey,
-          1,
-        ),
-      ),
-    );
-  }
-
-  Widget itemName() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: textField(
-          itemNameController,
-          AppLocalizations.of(context)!.itemName,
-          AppLocalizations.of(context)!.itemNameerror,
-          TextInputType.text,
-          false,
-          formKey,
-          1,
-        ),
-      ),
-    );
-  }
-
-  Widget itemLocation() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: textField(
-          itemLocationController,
-          AppLocalizations.of(context)!.itemLocation,
-          AppLocalizations.of(context)!.itemLocationError,
-          TextInputType.text,
-          false,
-          formKey,
-          1,
-        ),
-      ),
-    );
-  }
-
-  Widget itemUom() {
-    return SlideAnimation(
-      position: 3,
-      itemCount: 10,
-      slideDirection: SlideDirection.fromRight,
-      animationController: _animationController,
-      child: Container(
-        margin: const EdgeInsets.only(
-          top: 10,
-          bottom: 10,
-        ),
-        width: MediaQuery.of(context).size.width / 1.2,
-        padding: const EdgeInsets.symmetric(horizontal: 10.0),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: showError ? Colors.red[700]! : ColorsRes.warmGreyColor,
-            style: BorderStyle.solid,
-            width: 0.80,
-          ),
-        ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton(
-            hint: Text(
-              AppLocalizations.of(context)!.selectUom,
-              style: const TextStyle(color: ColorsRes.warmGreyColor),
-            ),
-            items: uomList.map((con) {
-              return DropdownMenuItem(
-                value: con,
-                child: Text(con),
-              );
-            }).toList(),
-            onChanged: (value) {
-              setState(() {
-                uomDropdownValue = value.toString();
-                itemSelected = true;
-                errorText = "";
-                showError = false;
-              });
-            },
-            isExpanded: false,
-            value: itemSelected ? uomDropdownValue.toString() : null,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget itemMaxCount() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: textField(
-          itemMaxController,
-          AppLocalizations.of(context)!.itemMaxAmount,
-          AppLocalizations.of(context)!.itemMaxAmountError,
-          TextInputType.phone,
-          FilteringTextInputFormatter.allow(RegExp("[0-9]")),
-          formKey,
-          1,
-        ),
-      ),
-    );
-  }
-
-  Widget itemMinCount() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: textField(
-          itemMinController,
-          AppLocalizations.of(context)!.itemMinAmount,
-          AppLocalizations.of(context)!.itemMinAmountError,
-          TextInputType.phone,
-          FilteringTextInputFormatter.allow(RegExp("[0-9]")),
-          formKey,
-          1,
-        ),
-      ),
-    );
-  }
-
-  Widget itemReorderCount() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: textField(
-          itemReorderController,
-          AppLocalizations.of(context)!.itemReOderAmount,
-          AppLocalizations.of(context)!.itemReOderAmountError,
-          TextInputType.phone,
-          FilteringTextInputFormatter.allow(RegExp("[0-9]")),
-          formKey,
-          1,
-        ),
-      ),
-    );
-  }
-
-  Widget itemDetails() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: TextFormField(
-          maxLines: 3,
-          validator: (value) {
-            if (value!.isNotEmpty) {
-              return null;
-            } else {
-              return AppLocalizations.of(context)!.pleaseitemDescription;
-            }
-          },
-          controller: itemDetailController,
-          keyboardType: TextInputType.text,
-          decoration: InputDecoration(
-            contentPadding: const EdgeInsets.only(left: 15.0, top: 20),
-            hintStyle: TextStyle(
-              color: ColorsRes.purpalColor,
-              fontSize: 16,
-              fontWeight: FontWeight.normal,
-            ),
-            labelStyle: const TextStyle(
-                color: ColorsRes.warmGreyColor,
-                fontSize: 16,
-                fontWeight: FontWeight.normal),
-            filled: false,
-            focusColor: ColorsRes.warmGreyColor,
-            focusedBorder: OutlineInputBorder(
-              gapPadding: 2.0,
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(
-                color: ColorsRes.warmGreyColor,
-              ),
-            ),
-            border: OutlineInputBorder(
-              gapPadding: 0.3,
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(
-                color: ColorsRes.warmGreyColor,
-                width: 1,
-              ),
-            ),
-            labelText: AppLocalizations.of(context)!.itemDescription,
-            hintText: AppLocalizations.of(context)!.pleaseitemDescription,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget itemCategory() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: textField(
-          categoryController,
-          AppLocalizations.of(context)!.itemCategory,
-          AppLocalizations.of(context)!.itemCategoryError,
-          TextInputType.text,
-          false,
-          formKey,
-          1,
-        ),
-      ),
-    );
-  }
-
-  Widget itemSubCategory() {
-    return Container(
-      margin: EdgeInsets.symmetric(
-          horizontal: MediaQuery.of(context).size.width / 12,
-          vertical: MediaQuery.of(context).size.width / 40),
-      child: SlideAnimation(
-        position: 3,
-        itemCount: 10,
-        slideDirection: SlideDirection.fromRight,
-        animationController: _animationController,
-        child: textField(
-          subCategoryController,
-          AppLocalizations.of(context)!.itemSubCategory,
-          AppLocalizations.of(context)!.itemSubCategoryError,
-          TextInputType.text,
-          false,
-          formKey,
-          1,
-        ),
-      ),
-    );
-  }
-
-  Widget showErrors() {
-    return showError
-        ? Container(
-            margin:
-                EdgeInsets.only(left: MediaQuery.of(context).size.width / 8),
-            alignment: Alignment.centerLeft,
-            child: Text(
-              errorText,
-              style: TextStyle(
-                color: Colors.red[700],
-                fontSize: 12,
-              ),
-            ),
-          )
-        : const SizedBox();
-  }
-
-  submitForm() async {
-    if (formKey.currentState!.validate() && itemSelected) {
-      setState(() {
-        btnDisable = true;
-      });
-      var data = {
-        'item_code': itemCodeController.text,
-        'item_name': itemNameController.text,
-        'category': categoryController.text,
-        'sub_category': subCategoryController.text,
-        'location': itemLocationController.text,
-        'uom': uomDropdownValue,
-        'max': itemMaxController.text,
-        'min': itemMinController.text,
-        'reorder': itemReorderController.text,
-        'description': itemDetailController.text,
-      };
-
-    print("==========================${itemCodeController.text}");
-
-      var addItem = await apiService.addNewItem(itemCodeController.text, data);
-      if (addItem) {
+  void _startTimer() {
+    _itemTimer?.cancel();
+    _secondsElapsed = 0;
+    _itemTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (mounted) {
         setState(() {
-          itemCodeController.clear();
-          itemMaxController.clear();
-          itemLocationController.clear();
-          itemNameController.clear();
-          uomDropdownValue = AppLocalizations.of(context)!.selectUomError;
-          itemSelected = false;
-          itemMinController.clear();
-          itemMinController.clear();
-          itemReorderController.clear();
-          itemDetailController.clear();
-          categoryController.clear();
-          subCategoryController.clear();
-          btnDisable = false;
-        });
-      } else {
-        setState(() {
-          btnDisable = false;
+          _secondsElapsed++;
         });
       }
-    } else {
+    });
+  }
+
+  void _resetTimer() {
+    if (mounted) {
       setState(() {
-        showError = true;
-        errorText = AppLocalizations.of(context)!.selectUomError;
-        btnDisable = false;
+        _secondsElapsed = 0;
       });
     }
   }
 
-  Widget showBody() {
-    return SingleChildScrollView(
+  String _formatTime(int totalSeconds) {
+    final int minutes = totalSeconds ~/ 60;
+    final int seconds = totalSeconds % 60;
+    final String minStr = minutes.toString().padLeft(2, '0');
+    final String secStr = seconds.toString().padLeft(2, '0');
+    return "$minStr:$secStr";
+  }
+
+  void _calculateTodayItemCount(Iterable items) {
+    final now = DateTime.now();
+    int count = 0;
+    for (var item in items) {
+      if (item is Map) {
+        final dynamic rawTs = item['timestamp'] ?? item['created_at'] ?? item['updated_at'];
+        if (rawTs != null) {
+          int? millis;
+          if (rawTs is int) {
+            millis = rawTs;
+          } else if (rawTs is num) {
+            millis = rawTs.toInt();
+          } else {
+            millis = int.tryParse(rawTs.toString());
+          }
+          if (millis != null && millis > 0) {
+            try {
+              final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+              if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+                count++;
+              }
+            } catch (_) {}
+          }
+        }
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _todayItemCount = count;
+      });
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _startTimer();
+    _animationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    );
+
+    itemCodeFocusNode.addListener(() => setState(() {}));
+    itemNameFocusNode.addListener(() => setState(() {}));
+    quantityFocusNode.addListener(() => setState(() {}));
+    priceFocusNode.addListener(() => setState(() {}));
+    categoryFocusNode.addListener(() => setState(() {}));
+    modelFocusNode.addListener(() => setState(() {}));
+    subCategoryFocusNode.addListener(() => setState(() {}));
+    optionsFocusNode.addListener(() => setState(() {}));
+    itemLocationFocusNode.addListener(() => setState(() {}));
+
+    // If editing existing item, populate fields
+    if (widget.itemToEdit != null) {
+      final item = widget.itemToEdit!;
+      itemCodeController.text =
+          (item['sku'] ?? item['item_code'] ?? '').toString();
+      itemNameController.text = (item['item_name'] ?? '').toString();
+      quantityController.text =
+          (item['quantity'] ?? item['itemQuantity'] ?? '').toString();
+      priceController.text =
+          (item['price'] ?? item['itemRetailPrice'] ?? item['item_price'] ?? '').toString();
+      workInPriceController.text =
+          (item['work_in_price'] ?? '').toString();
+      priorityPriceController.text =
+          (item['priority_price'] ?? '').toString();
+      technicianPriceController.text =
+          (item['technician_price'] ?? '').toString();
+      categoryController.text = (item['category'] ?? '').toString();
+      modelController.text = (item['model'] ?? '').toString();
+      subCategoryController.text = (item['sub_category'] ?? '').toString();
+      itemLocationController.text = (item['location'] ?? '').toString();
+      itemDetailController.text = (item['description'] ?? '').toString();
+
+      // Load item options (support both new 'options' and legacy 'option_1', 'option_2', 'extra_options')
+      if (item['options'] != null && item['options'].toString().isNotEmpty) {
+        optionsController.text = item['options'].toString();
+      } else if (item['item_options'] != null &&
+          item['item_options'].toString().isNotEmpty) {
+        optionsController.text = item['item_options'].toString();
+      } else {
+        final List<String> legacyOpts = [];
+        if ((item['option_1'] ?? '').toString().isNotEmpty) {
+          legacyOpts.add(item['option_1'].toString());
+        }
+        if ((item['option_2'] ?? '').toString().isNotEmpty) {
+          legacyOpts.add(item['option_2'].toString());
+        }
+        if (item['extra_options'] is Map) {
+          (item['extra_options'] as Map).forEach((_, val) {
+            if (val != null && val.toString().isNotEmpty) {
+              legacyOpts.add(val.toString());
+            }
+          });
+        }
+        optionsController.text = legacyOpts.join(', ');
+      }
+
+      final uom = (item['uom'] ?? '').toString();
+      if (uomList.contains(uom)) {
+        uomDropdownValue = uom;
+        itemSelected = true;
+      }
+
+      // Do not load photo if cloning ("clone data without photo")
+      if (!widget.isClone) {
+        final photo = (item['photo_url'] ?? '').toString();
+        if (photo.isNotEmpty) {
+          if (photo.length < 500 &&
+              (photo.startsWith('/') ||
+                  photo.contains('app_flutter') ||
+                  photo.contains('crop_') ||
+                  photo.endsWith('.png') ||
+                  photo.endsWith('.jpg'))) {
+            final f = File(photo);
+            if (f.existsSync()) {
+              _selectedImageFile = f;
+            }
+          } else {
+            _base64Image = photo;
+          }
+        }
+      }
+    }
+
+    _loadSuggestions();
+  }
+
+  Future<void> _loadSuggestions() async {
+    try {
+      // 1. Load comprehensive seeds, local cache, and safe lightweight RTDB suggestions
+      await SuggestionsHelper.instance.init();
+
+      _skuSuggestions.addAll(SuggestionsHelper.instance.skuSuggestions);
+      _nameSuggestions.addAll(SuggestionsHelper.instance.nameSuggestions);
+      _quantitySuggestions.addAll(SuggestionsHelper.instance.quantitySuggestions);
+      _priceSuggestions.addAll(SuggestionsHelper.instance.priceSuggestions);
+      _workInPriceSuggestions.addAll(SuggestionsHelper.instance.workInPriceSuggestions);
+      _priorityPriceSuggestions.addAll(SuggestionsHelper.instance.priorityPriceSuggestions);
+      _technicianPriceSuggestions.addAll(SuggestionsHelper.instance.technicianPriceSuggestions);
+      _categorySuggestions.addAll(SuggestionsHelper.instance.categorySuggestions);
+      _modelSuggestions.addAll(SuggestionsHelper.instance.modelSuggestions);
+      _subCategorySuggestions.addAll(SuggestionsHelper.instance.subCategorySuggestions);
+      _optionsSuggestions.addAll(SuggestionsHelper.instance.optionsSuggestions);
+      _locationSuggestions.addAll(SuggestionsHelper.instance.locationSuggestions);
+      _descriptionSuggestions.addAll(SuggestionsHelper.instance.descriptionSuggestions);
+
+      // 2. Also calculate today's count and collect any additional local item attributes
+      final List list = await ItemsStorageHelper.instance.getItems();
+      _calculateTodayItemCount(list);
+      for (var item in list) {
+        if (item is Map) {
+          _collectSuggestion(item);
+        }
+      }
+
+      // 3. Directly load recent items from Firebase RTDB (both push keys and timestamp keys)
+      try {
+        final snapFirst = await FirebaseDatabase.instance
+            .ref('vijaya_holding/items')
+            .limitToFirst(50)
+            .get()
+            .timeout(const Duration(seconds: 4));
+        if (snapFirst.value is Map) {
+          (snapFirst.value as Map).forEach((k, v) {
+            if (v is Map) {
+              _collectSuggestion(v);
+              SuggestionsHelper.instance.collectFromItem(v);
+            }
+          });
+        }
+        final snapLast = await FirebaseDatabase.instance
+            .ref('vijaya_holding/items')
+            .limitToLast(50)
+            .get()
+            .timeout(const Duration(seconds: 4));
+        if (snapLast.value is Map) {
+          (snapLast.value as Map).forEach((k, v) {
+            if (v is Map) {
+              _collectSuggestion(v);
+              SuggestionsHelper.instance.collectFromItem(v);
+            }
+          });
+        }
+      } catch (e) {
+        print("Firebase suggestions fetch notice: $e");
+      }
+
+      if (mounted) setState(() {});
+    } catch (e) {
+      print("Suggestions load error: $e");
+    }
+  }
+
+  void _collectSuggestion(Map data) {
+    final sku = (data['sku'] ?? data['item_code'] ?? '').toString().trim();
+    final name = (data['item_name'] ?? '').toString().trim();
+    final qty = (data['quantity'] ?? data['itemQuantity'] ?? '').toString().trim();
+    final price = (data['price'] ?? data['itemRetailPrice'] ?? data['item_price'] ?? '').toString().trim();
+    final workIn = (data['work_in_price'] ?? '').toString().trim();
+    final priority = (data['priority_price'] ?? '').toString().trim();
+    final tech = (data['technician_price'] ?? '').toString().trim();
+    final cat = (data['category'] ?? '').toString().trim();
+    final model = (data['model'] ?? '').toString().trim();
+    final subCat = (data['sub_category'] ?? '').toString().trim();
+    final opts = (data['options'] ?? data['item_options'] ?? '').toString().trim();
+    final opt1 = (data['option_1'] ?? '').toString().trim();
+    final opt2 = (data['option_2'] ?? '').toString().trim();
+    final loc = (data['location'] ?? '').toString().trim();
+    final desc = (data['description'] ?? '').toString().trim();
+
+    if (sku.isNotEmpty) _skuSuggestions.add(sku);
+    if (name.isNotEmpty) _nameSuggestions.add(name);
+    if (qty.isNotEmpty) _quantitySuggestions.add(qty);
+    if (price.isNotEmpty) _priceSuggestions.add(price);
+    if (workIn.isNotEmpty) _workInPriceSuggestions.add(workIn);
+    if (priority.isNotEmpty) _priorityPriceSuggestions.add(priority);
+    if (tech.isNotEmpty) _technicianPriceSuggestions.add(tech);
+    if (cat.isNotEmpty) _categorySuggestions.add(cat);
+    if (model.isNotEmpty) _modelSuggestions.add(model);
+    if (subCat.isNotEmpty) _subCategorySuggestions.add(subCat);
+    if (opts.isNotEmpty) _optionsSuggestions.add(opts);
+    if (opt1.isNotEmpty) _optionsSuggestions.add(opt1);
+    if (opt2.isNotEmpty) _optionsSuggestions.add(opt2);
+    if (loc.isNotEmpty) _locationSuggestions.add(loc);
+    if (desc.isNotEmpty) _descriptionSuggestions.add(desc);
+
+    final extra = data['extra_options'];
+    if (extra is Map) {
+      extra.forEach((k, v) {
+        final val = v?.toString().trim() ?? '';
+        if (val.isNotEmpty) {
+          _optionsSuggestions.add(val);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _itemTimer?.cancel();
+    _animationController?.dispose();
+    itemCodeController.dispose();
+    itemNameController.dispose();
+    quantityController.dispose();
+    priceController.dispose();
+    workInPriceController.dispose();
+    priorityPriceController.dispose();
+    technicianPriceController.dispose();
+    categoryController.dispose();
+    modelController.dispose();
+    subCategoryController.dispose();
+    optionsController.dispose();
+    itemDetailController.dispose();
+    itemLocationController.dispose();
+    itemCodeFocusNode.dispose();
+    itemNameFocusNode.dispose();
+    quantityFocusNode.dispose();
+    priceFocusNode.dispose();
+    workInPriceFocusNode.dispose();
+    priorityPriceFocusNode.dispose();
+    technicianPriceFocusNode.dispose();
+    categoryFocusNode.dispose();
+    modelFocusNode.dispose();
+    subCategoryFocusNode.dispose();
+    optionsFocusNode.dispose();
+    itemLocationFocusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      final XFile? pickedFile = await _picker.pickImage(
+        source: source,
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 75,
+      );
+      if (pickedFile != null) {
+        final originalFile = File(pickedFile.path);
+
+        // Open Crop screen
+        final File? croppedFile = await Navigator.push<File?>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CropImageScreen(imageFile: originalFile),
+          ),
+        );
+
+        final File finalFile = croppedFile ?? originalFile;
+        final compressed = await ImageCompressHelper.compressFile(finalFile);
+
+        setState(() {
+          _selectedImageFile = compressed.file;
+          _base64Image = compressed.base64String;
+        });
+        Fluttertoast.showToast(
+          msg: "Photo optimized (${compressed.base64SizeInKb.toStringAsFixed(0)} KB, max 200 KB)!",
+        );
+      }
+    } catch (e) {
+      Fluttertoast.showToast(
+        msg: "Camera/Gallery error: $e",
+        backgroundColor: Colors.red,
+        textColor: Colors.white,
+      );
+    }
+  }
+
+  void _showImageSourcePicker() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: Colors.grey[300],
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Text(
+                "Item Photo",
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 16),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Colors.blueAccent,
+                  child: Icon(Icons.camera_alt, color: Colors.white),
+                ),
+                title: const Text("Take Photo with Camera"),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickImage(ImageSource.camera);
+                },
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Colors.purpleAccent,
+                  child: Icon(Icons.photo_library, color: Colors.white),
+                ),
+                title: const Text("Choose from Gallery"),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickImage(ImageSource.gallery);
+                },
+              ),
+              if (_selectedImageFile != null)
+                ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: Colors.teal,
+                    child: Icon(Icons.crop, color: Colors.white),
+                  ),
+                  title: const Text("Crop / Adjust Photo"),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    if (_selectedImageFile != null) {
+                      final File? cropped = await Navigator.push<File?>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              CropImageScreen(imageFile: _selectedImageFile!),
+                        ),
+                      );
+                      if (cropped != null) {
+                        final compressed = await ImageCompressHelper.compressFile(cropped);
+                        setState(() {
+                          _selectedImageFile = compressed.file;
+                          _base64Image = compressed.base64String;
+                        });
+                        Fluttertoast.showToast(
+                          msg: "Photo updated (${compressed.base64SizeInKb.toStringAsFixed(0)} KB)!",
+                        );
+                      }
+                    }
+                  },
+                ),
+              if (_selectedImageFile != null || _base64Image != null)
+                ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: Colors.redAccent,
+                    child: Icon(Icons.delete, color: Colors.white),
+                  ),
+                  title: const Text("Remove Photo",
+                      style: TextStyle(color: Colors.red)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    setState(() {
+                      _selectedImageFile = null;
+                      _base64Image = null;
+                    });
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _scanInto(TextEditingController ctrl, String fieldName) async {
+    try {
+      final ScanResult result = await BarcodeScanner.scan();
+      if (result.type == ResultType.Barcode &&
+          result.rawContent.trim().isNotEmpty) {
+        final scanned = result.rawContent.trim();
+        setState(() {
+          ctrl.text = scanned;
+        });
+        Fluttertoast.showToast(
+          msg: "Scanned $fieldName: $scanned",
+          backgroundColor: Colors.black87,
+          textColor: Colors.white,
+        );
+      }
+    } catch (e) {
+      Fluttertoast.showToast(
+        msg: "Scanner error: $e",
+        backgroundColor: Colors.red,
+        textColor: Colors.white,
+      );
+    }
+  }
+
+  void _autoGenerateSku() {
+    final generated = SkuGeneratorHelper.generateSku(
+      category: categoryController.text,
+      brandOrModel: modelController.text,
+      specOrSubCategory: subCategoryController.text,
+      variantOrOption: optionsController.text,
+      itemName: itemNameController.text,
+    );
+    itemCodeController.text = generated;
+    itemCodeController.selection = TextSelection.fromPosition(
+      TextPosition(offset: generated.length),
+    );
+    setState(() {});
+    Fluttertoast.showToast(
+      msg: "Generated SKU: $generated",
+      toastLength: Toast.LENGTH_SHORT,
+      gravity: ToastGravity.BOTTOM,
+      backgroundColor: Colors.deepPurple,
+      textColor: Colors.white,
+    );
+  }
+
+  Widget _buildPhotoUploadField() {
+    final bool hasImage = _selectedImageFile != null ||
+        (_base64Image != null && _base64Image!.isNotEmpty);
+    return Container(
+      margin: EdgeInsets.symmetric(
+        horizontal: MediaQuery.of(context).size.width / 12,
+        vertical: 8,
+      ),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Form(
+          const Text(
+            "Item Photo",
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: ColorsRes.warmGreyColor,
+            ),
+          ),
+          const SizedBox(height: 8),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: _showImageSourcePicker,
+            child: Container(
+              width: double.infinity,
+              height: hasImage ? 170 : 110,
+              decoration: BoxDecoration(
+                color: Colors.grey[100],
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: ColorsRes.warmGreyColor.withOpacity(0.5),
+                  width: 1.2,
+                ),
+              ),
+              child: hasImage
+                  ? Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(13),
+                          child: Builder(
+                            builder: (_) {
+                              if (_selectedImageFile != null) {
+                                return Image.file(
+                                  _selectedImageFile!,
+                                  width: double.infinity,
+                                  height: 170,
+                                  fit: BoxFit.cover,
+                                );
+                              }
+                              if (_base64Image != null && _base64Image!.isNotEmpty) {
+                                if (_base64Image!.startsWith('rtdb://') ||
+                                    _base64Image!.startsWith('firestore://')) {
+                                  return FutureBuilder<Uint8List?>(
+                                    future: FirebaseImageHelper.getFirestoreImageBytes(_base64Image!),
+                                    builder: (context, snap) {
+                                      if (snap.connectionState == ConnectionState.done && snap.data != null) {
+                                        return Image.memory(
+                                          snap.data!,
+                                          width: double.infinity,
+                                          height: 170,
+                                          fit: BoxFit.cover,
+                                        );
+                                      }
+                                      return const Center(child: CupertinoActivityIndicator());
+                                    },
+                                  );
+                                }
+                                if (_base64Image!.startsWith('http://') ||
+                                    _base64Image!.startsWith('https://')) {
+                                  return Image.network(
+                                    _base64Image!,
+                                    width: double.infinity,
+                                    height: 170,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const Center(
+                                      child: Icon(Icons.broken_image,
+                                          size: 40, color: Colors.grey),
+                                    ),
+                                  );
+                                }
+                                try {
+                                  final clean = _base64Image!.replaceFirst(
+                                      RegExp(r'data:image/[^;]+;base64,'), '');
+                                  return Image.memory(
+                                    base64Decode(clean),
+                                    width: double.infinity,
+                                    height: 170,
+                                    cacheWidth: 300,
+                                    cacheHeight: 300,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const Center(
+                                      child: Icon(Icons.broken_image,
+                                          size: 40, color: Colors.grey),
+                                    ),
+                                  );
+                                } catch (_) {}
+                              }
+                              return const Center(
+                                child: Icon(Icons.image,
+                                    size: 40, color: Colors.grey),
+                              );
+                            },
+                          ),
+                        ),
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: CircleAvatar(
+                            radius: 16,
+                            backgroundColor: Colors.black54,
+                            child: IconButton(
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.close,
+                                  size: 16, color: Colors.white),
+                              onPressed: () {
+                                setState(() {
+                                  _selectedImageFile = null;
+                                  _base64Image = null;
+                                });
+                              },
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          bottom: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Text(
+                              "Tap to change / crop photo",
+                              style:
+                                  TextStyle(color: Colors.white, fontSize: 12),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: const [
+                          Icon(Icons.camera_alt_outlined,
+                              size: 38, color: Colors.black54),
+                          SizedBox(height: 6),
+                          Text(
+                            "Tap to Take Photo or Pick from Gallery",
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.black87,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildField({
+    required TextEditingController controller,
+    required String labelText,
+    String? hintText,
+    bool scanable = false,
+    VoidCallback? onAutoGenerate,
+    TextInputType keyboardType = TextInputType.text,
+    List<TextInputFormatter>? inputFormatters,
+    int maxLines = 1,
+    Widget? customSuffix,
+    Iterable<String>? suggestions,
+    FocusNode? focusNode,
+  }) {
+    final String currentText = controller.text.trim().toLowerCase();
+    final List<String> snapshot =
+        suggestions != null ? List<String>.from(suggestions) : const <String>[];
+
+    // Filter matching suggestions from DB items and keywords
+    final List<String> tokens = currentText
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+
+    final List<String> matchingSuggestions = (tokens.isNotEmpty && snapshot.isNotEmpty)
+        ? snapshot
+            .where((s) {
+                final sLower = s.toLowerCase();
+                if (sLower == currentText) return false;
+                return tokens.every((token) => sLower.contains(token));
+            })
+            .take(8)
+            .toList()
+        : ((focusNode?.hasFocus ?? false) && snapshot.isNotEmpty
+            ? snapshot.take(6).toList()
+            : const <String>[]);
+
+    return Container(
+      margin: EdgeInsets.symmetric(
+        horizontal: MediaQuery.of(context).size.width / 12,
+        vertical: 6,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextFormField(
+            controller: controller,
+            focusNode: focusNode,
+            cursorColor: Colors.black,
+            maxLines: maxLines,
+            keyboardType: keyboardType,
+            inputFormatters: inputFormatters,
+            validator: (_) => null,
+            onTap: () {
+              setState(() {});
+            },
+            onChanged: (val) {
+              setState(() {});
+            },
+            decoration: InputDecoration(
+              labelText: labelText,
+              labelStyle: const TextStyle(
+                color: ColorsRes.warmGreyColor,
+                fontSize: 15,
+                fontWeight: FontWeight.normal,
+              ),
+              hintText: hintText,
+              hintStyle: TextStyle(
+                color: ColorsRes.purpalColor,
+                fontSize: 14,
+              ),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide:
+                    const BorderSide(color: ColorsRes.warmGreyColor, width: 1),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: Colors.black87, width: 1.5),
+              ),
+              suffixIcon: (scanable || onAutoGenerate != null)
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (onAutoGenerate != null)
+                          IconButton(
+                            icon: const Icon(Icons.auto_awesome, color: Colors.deepPurple, size: 22),
+                            tooltip: "Auto-Generate Standard SKU (CAT-BRD-SPEC-VAR)",
+                            onPressed: onAutoGenerate,
+                          ),
+                        if (scanable)
+                          IconButton(
+                            icon: const Icon(Icons.qr_code_scanner_rounded,
+                                color: Colors.black87),
+                            tooltip: "Scan QR / Barcode for $labelText",
+                            onPressed: () => _scanInto(controller, labelText),
+                          ),
+                      ],
+                    )
+                  : customSuffix,
+            ),
+          ),
+
+          // Suggestion chips directly under text field (from DB items & keywords)
+          if (matchingSuggestions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: matchingSuggestions.map((s) {
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ActionChip(
+                        backgroundColor: Colors.purple.shade50,
+                        side: BorderSide(color: Colors.purple.shade200),
+                        avatar: Icon(Icons.touch_app_outlined,
+                            size: 14, color: ColorsRes.purpalColor),
+                        label: Text(
+                          s,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.black87,
+                          ),
+                        ),
+                        onPressed: () {
+                          controller.text = s;
+                          controller.selection = TextSelection.fromPosition(
+                            TextPosition(offset: s.length),
+                          );
+                          setState(() {});
+                        },
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUomDropdown() {
+    return Container(
+      margin: EdgeInsets.symmetric(
+        horizontal: MediaQuery.of(context).size.width / 12,
+        vertical: 6,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 2),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: ColorsRes.warmGreyColor,
+          style: BorderStyle.solid,
+          width: 1,
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          hint: const Text(
+            "Select UOM",
+            style: TextStyle(color: ColorsRes.warmGreyColor, fontSize: 15),
+          ),
+          isExpanded: true,
+          value: itemSelected ? uomDropdownValue : null,
+          items: uomList.map((con) {
+            return DropdownMenuItem<String>(
+              value: con,
+              child: Text(con),
+            );
+          }).toList(),
+          onChanged: (value) {
+            setState(() {
+              uomDropdownValue = value.toString();
+              itemSelected = true;
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  void _showFeedbackSnackBar(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Icon(
+              isError ? Icons.error_outline : Icons.check_circle_outline,
+              color: Colors.white,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: isError ? Colors.red.shade700 : Colors.green.shade700,
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+    try {
+      Fluttertoast.showToast(msg: message);
+    } catch (_) {}
+  }
+
+  Future<void> submitForm() async {
+    FocusScope.of(context).unfocus();
+    final name = itemNameController.text.trim();
+    if (name.isEmpty) {
+      _showFeedbackSnackBar("Please enter an Item Name", isError: true);
+      return;
+    }
+
+    setState(() {
+      btnDisable = true;
+    });
+
+    try {
+      final bool isEditing = widget.itemToEdit != null && !widget.isClone;
+      final String editKey = isEditing
+          ? (widget.editKey ??
+              (widget.itemToEdit?['_key'] ?? widget.itemToEdit?['timestamp'])
+                  ?.toString() ??
+              '')
+          : '';
+
+      final String newKey = isEditing && editKey.isNotEmpty
+          ? editKey
+          : (FirebaseDatabase.instance.ref('vijaya_holding/items').push().key ??
+              "${DateTime.now().millisecondsSinceEpoch}_${DateTime.now().microsecondsSinceEpoch % 1000}");
+
+      String photoData = '';
+      if (_selectedImageFile != null && _selectedImageFile!.existsSync()) {
+        final compressed = await ImageCompressHelper.compressFile(_selectedImageFile!);
+        // Save image to Cloud Firestore and link URL in RTDB
+        try {
+          final firestoreLink = await FirebaseImageHelper.saveImageToFirestore(
+            itemKey: newKey,
+            bytes: compressed.bytes,
+            base64String: compressed.base64String,
+          );
+          if (firestoreLink != null && firestoreLink.isNotEmpty) {
+            photoData = firestoreLink;
+          } else {
+            final storageUrl = await FirebaseImageHelper.uploadImageBytesToStorage(
+              bytes: compressed.bytes,
+              itemKey: newKey,
+            );
+            photoData = (storageUrl != null && storageUrl.isNotEmpty)
+                ? storageUrl
+                : compressed.base64String;
+          }
+        } catch (_) {
+          photoData = compressed.base64String;
+        }
+        _base64Image = photoData;
+      } else if (_base64Image != null && _base64Image!.isNotEmpty) {
+        photoData = _base64Image!;
+      }
+
+      final String finalSku = itemCodeController.text.trim();
+
+      final itemData = {
+        '_key': newKey,
+        'sku': finalSku,
+        'item_code': finalSku,
+        'item_name': itemNameController.text.trim(),
+        'quantity': quantityController.text.trim(),
+        'itemQuantity': int.tryParse(quantityController.text.trim()) ?? 0,
+        'price': priceController.text.trim(),
+        'itemRetailPrice': double.tryParse(priceController.text.trim()) ?? 0.0,
+        'work_in_price': workInPriceController.text.trim(),
+        'priority_price': priorityPriceController.text.trim(),
+        'technician_price': technicianPriceController.text.trim(),
+        'category': categoryController.text.trim(),
+        'model': modelController.text.trim(),
+        'sub_category': subCategoryController.text.trim(),
+        'options': optionsController.text.trim(),
+        'item_options': optionsController.text.trim(),
+        'option_1': optionsController.text.trim(), // backward compatibility
+        'photo_url': photoData,
+        'location': itemLocationController.text.trim(),
+        'uom': (uomDropdownValue == "Please select uom" ||
+                uomDropdownValue == "None")
+            ? ""
+            : uomDropdownValue,
+        'description': itemDetailController.text.trim(),
+        'timestamp': isEditing
+            ? (widget.itemToEdit?['timestamp'] ??
+                DateTime.now().millisecondsSinceEpoch)
+            : DateTime.now().millisecondsSinceEpoch,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+        'created_by': (storage.getItem('user_name') ?? storage.getItem('name') ?? storage.getItem('userId') ?? 'User').toString().trim(),
+        'createdBy': (storage.getItem('user_name') ?? storage.getItem('name') ?? storage.getItem('userId') ?? 'User').toString().trim(),
+      };
+
+      // 1. Update or Insert in Local Storage
+      final List currentList =
+          List.from(await ItemsStorageHelper.instance.getItems());
+
+      bool isFieldDifferentVariant = false;
+      if (!isEditing && !widget.isClone) {
+        final currentSku = itemCodeController.text.trim().toLowerCase();
+        final currentName = itemNameController.text.trim().toLowerCase();
+        final currentQty = quantityController.text.trim().toLowerCase();
+        final currentPrice = priceController.text.trim().toLowerCase();
+        final currentWorkInPrice = workInPriceController.text.trim().toLowerCase();
+        final currentPriorityPrice = priorityPriceController.text.trim().toLowerCase();
+        final currentTechPrice = technicianPriceController.text.trim().toLowerCase();
+        final currentOptions = optionsController.text.trim().toLowerCase();
+        final currentCat = categoryController.text.trim().toLowerCase();
+        final currentModel = modelController.text.trim().toLowerCase();
+        final currentSubCat = subCategoryController.text.trim().toLowerCase();
+        final currentLoc = itemLocationController.text.trim().toLowerCase();
+        final currentUom = ((uomDropdownValue == "Please select uom" ||
+                    uomDropdownValue == "None")
+                ? ""
+                : uomDropdownValue)
+            .toLowerCase();
+        final currentDesc = itemDetailController.text.trim().toLowerCase();
+
+        Map<String, dynamic>? exactDuplicate;
+
+        for (var existing in currentList) {
+          if (existing is Map) {
+            final eSku = (existing['sku'] ?? existing['item_code'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eName = (existing['item_name'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eQty = (existing['quantity'] ?? existing['itemQuantity'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final ePrice = (existing['price'] ??
+                    existing['itemRetailPrice'] ??
+                    existing['item_price'] ??
+                    '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eWorkInPrice = (existing['work_in_price'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final ePriorityPrice = (existing['priority_price'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eTechPrice = (existing['technician_price'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eOptions = (existing['options'] ??
+                    existing['item_options'] ??
+                    existing['option_1'] ??
+                    '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eCat = (existing['category'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eModel = (existing['model'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eSubCat = (existing['sub_category'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eLoc = (existing['location'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eUom = (existing['uom'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final eDesc = (existing['description'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+
+            final bool sameIdentifier =
+                (currentSku.isNotEmpty && eSku == currentSku) ||
+                (currentName.isNotEmpty && eName == currentName);
+
+            if (sameIdentifier) {
+              final bool anyDifference = (eSku != currentSku) ||
+                  (eName != currentName) ||
+                  (eQty != currentQty) ||
+                  (ePrice != currentPrice) ||
+                  (eWorkInPrice != currentWorkInPrice) ||
+                  (ePriorityPrice != currentPriorityPrice) ||
+                  (eTechPrice != currentTechPrice) ||
+                  (eOptions != currentOptions) ||
+                  (eCat != currentCat) ||
+                  (eModel != currentModel) ||
+                  (eSubCat != currentSubCat) ||
+                  (eLoc != currentLoc) ||
+                  (eUom != currentUom) ||
+                  (eDesc != currentDesc);
+
+              if (anyDifference) {
+                // If even one field is different, it is a different item!
+                isFieldDifferentVariant = true;
+              } else {
+                // All fields are exactly identical
+                exactDuplicate = Map<String, dynamic>.from(existing);
+                break;
+              }
+            }
+          }
+        }
+
+        if (exactDuplicate != null) {
+          final bool? proceed = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              title: const Row(
+                children: [
+                  Icon(Icons.info_outline, color: Colors.orange, size: 28),
+                  SizedBox(width: 10),
+                  Text("Item Already Exists",
+                      style: TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: const Text(
+                "An item with the exact same details (all fields identical) already exists in Dash.\n\nIf at least one field (Quantity, Price, Work-in Price, Priority Price, Technician Price, Options, Model, etc.) is different, it will be saved as a separate item.\n\nDo you still want to save another copy?",
+                style: TextStyle(fontSize: 14),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text("Cancel"),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: ColorsRes.secondaryButton,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text("Save Copy"),
+                ),
+              ],
+            ),
+          );
+
+          if (proceed != true) {
+            setState(() {
+              btnDisable = false;
+            });
+            return;
+          }
+        }
+      }
+
+      if (isEditing && editKey.isNotEmpty) {
+        final idx = currentList.indexWhere((e) =>
+            (e is Map) &&
+            ((e['_key'] ?? e['timestamp'] ?? '').toString() == editKey));
+        if (idx != -1) {
+          currentList[idx] = {
+            ...currentList[idx] as Map,
+            ...itemData,
+          };
+        } else {
+          currentList.insert(0, itemData);
+        }
+      } else {
+        currentList.insert(0, itemData);
+      }
+      await ItemsStorageHelper.instance.setItems(currentList);
+
+      // 2. Sync to Firebase Realtime Database in background without blocking
+      if (isEditing && editKey.isNotEmpty) {
+        FirebaseDatabase.instance
+            .ref('vijaya_holding/items')
+            .child(editKey)
+            .update(itemData)
+            .catchError((e) {
+          print("Firebase edit error: $e");
+        });
+      } else {
+        FirebaseDatabase.instance
+            .ref('vijaya_holding/items')
+            .child(newKey)
+            .set({
+              ...itemData,
+              'created_at': ServerValue.timestamp,
+            })
+            .catchError((e) {
+              print("Firebase sync error: $e");
+            });
+      }
+
+      // 3. Optional sync to backend API if item_code is present (non-blocking)
+      if (itemCodeController.text.trim().isNotEmpty) {
+        apiService
+            .addNewItem(itemCodeController.text.trim(), itemData)
+            .catchError((_) {});
+      }
+
+      _collectSuggestion(itemData);
+      SuggestionsHelper.instance.saveNewItemWords(
+        sku: itemCodeController.text,
+        name: itemNameController.text,
+        quantity: quantityController.text,
+        price: priceController.text,
+        workInPrice: workInPriceController.text,
+        priorityPrice: priorityPriceController.text,
+        technicianPrice: technicianPriceController.text,
+        category: categoryController.text,
+        model: modelController.text,
+        subCategory: subCategoryController.text,
+        options: optionsController.text,
+        location: itemLocationController.text,
+        description: itemDetailController.text,
+      );
+
+      if (isEditing) {
+        _showFeedbackSnackBar("Item updated successfully!");
+        if (mounted) {
+          Navigator.pop(context, "Item updated successfully!");
+        }
+        return;
+      }
+
+      if (widget.isClone) {
+        _showFeedbackSnackBar("Cloned item saved successfully!");
+        if (mounted) {
+          Navigator.pop(context, "Cloned item saved successfully!");
+        }
+        return;
+      }
+
+      // Success SnackBar & Form reset if adding new item
+      _showFeedbackSnackBar(
+        isFieldDifferentVariant
+            ? "Saved as a new different item!"
+            : "Item saved successfully!",
+      );
+
+      setState(() {
+        _todayItemCount++;
+        _secondsElapsed = 0;
+        itemCodeController.clear();
+        itemNameController.clear();
+        quantityController.clear();
+        priceController.clear();
+        workInPriceController.clear();
+        priorityPriceController.clear();
+        technicianPriceController.clear();
+        categoryController.clear();
+        modelController.clear();
+        subCategoryController.clear();
+        optionsController.clear();
+        _selectedImageFile = null;
+        _base64Image = null;
+        itemLocationController.clear();
+        uomDropdownValue = "Please select uom";
+        itemSelected = false;
+        itemDetailController.clear();
+        btnDisable = false;
+      });
+
+    } catch (e) {
+      setState(() {
+        btnDisable = false;
+      });
+      _showFeedbackSnackBar("Error saving item: $e", isError: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => FocusScope.of(context).unfocus(),
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          shadowColor: Colors.transparent,
+          title: Text(
+            widget.isClone
+                ? "CLONE ITEM"
+                : (isEditMode
+                    ? "EDIT ITEM"
+                    : (AppLocalizations.of(context)?.addNewItem ?? "ADD NEW ITEM")),
+            style: const TextStyle(letterSpacing: 2, fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.dashboard_outlined),
+              tooltip: "Open Dash",
+              onPressed: () {
+                Navigator.pushNamed(context, DashScreen.routeName);
+              },
+            ),
+          ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(48),
+            child: Container(
+              color: ColorsRes.appBarBG,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.18),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.white.withOpacity(0.3),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    // Timer to measure time spent adding one item
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.timer_outlined,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 6),
+                        const Text(
+                          "Timer: ",
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        Text(
+                          _formatTime(_secondsElapsed),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: _resetTimer,
+                          borderRadius: BorderRadius.circular(12),
+                          child: const Tooltip(
+                            message: "Reset Timer",
+                            child: Padding(
+                              padding: EdgeInsets.all(3),
+                              child: Icon(
+                                Icons.refresh_rounded,
+                                size: 16,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    // Today's items count in the same position
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.today_rounded,
+                          color: Colors.white,
+                          size: 17,
+                        ),
+                        const SizedBox(width: 6),
+                        const Text(
+                          "Today: ",
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            "$_todayItemCount",
+                            style: const TextStyle(
+                              color: ColorsRes.appBarBG,
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          centerTitle: true,
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 16, bottom: 40),
+          child: Form(
             key: formKey,
             child: Column(
               children: [
-                itemCode(),
-                const SizedBox(
-                  height: 4,
+                // Photo upload field (take photo / choose from gallery)
+                _buildPhotoUploadField(),
+
+                // Item Name (manual type + suggestions)
+                _buildField(
+                  controller: itemNameController,
+                  focusNode: itemNameFocusNode,
+                  suggestions: _nameSuggestions,
+                  labelText:
+                      AppLocalizations.of(context)?.itemName ?? "Item Name",
+                  hintText: "Enter item name",
                 ),
-                itemName(),
-                const SizedBox(
-                  height: 4,
+
+                // Quantity (manual type + suggestions)
+                _buildField(
+                  controller: quantityController,
+                  focusNode: quantityFocusNode,
+                  suggestions: _quantitySuggestions,
+                  labelText: "Quantity",
+                  hintText: "Enter quantity",
+                  keyboardType: TextInputType.number,
                 ),
-                itemCategory(),
-                const SizedBox(
-                  height: 4,
+
+                // Price (manual type + suggestions)
+                _buildField(
+                  controller: priceController,
+                  focusNode: priceFocusNode,
+                  suggestions: _priceSuggestions,
+                  labelText: "Price",
+                  hintText: "Enter price",
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
-                itemSubCategory(),
-                const SizedBox(
-                  height: 4,
+
+                // Work-in Price (manual type + suggestions - optional)
+                _buildField(
+                  controller: workInPriceController,
+                  focusNode: workInPriceFocusNode,
+                  suggestions: _workInPriceSuggestions,
+                  labelText: "Work-in Price",
+                  hintText: "Enter work-in price (optional)",
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
-                itemLocation(),
-                const SizedBox(
-                  height: 4,
+
+                // Priority Price (manual type + suggestions - optional)
+                _buildField(
+                  controller: priorityPriceController,
+                  focusNode: priorityPriceFocusNode,
+                  suggestions: _priorityPriceSuggestions,
+                  labelText: "Priority Price",
+                  hintText: "Enter priority price (optional)",
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
-                itemUom(),
-                showErrors(),
-                const SizedBox(
-                  height: 4,
+
+                // Technician Price (manual type + suggestions - optional)
+                _buildField(
+                  controller: technicianPriceController,
+                  focusNode: technicianPriceFocusNode,
+                  suggestions: _technicianPriceSuggestions,
+                  labelText: "Technician Price",
+                  hintText: "Enter technician price (optional)",
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
-                itemMaxCount(),
-                const SizedBox(
-                  height: 4,
+
+                // Category (manual type + scan + suggestions)
+                _buildField(
+                  controller: categoryController,
+                  focusNode: categoryFocusNode,
+                  suggestions: _categorySuggestions,
+                  labelText:
+                      AppLocalizations.of(context)?.itemCategory ?? "Category",
+                  hintText: "Type category or tap scan icon",
+                  scanable: true,
                 ),
-                itemMinCount(),
-                const SizedBox(
-                  height: 4,
+
+                // Model (manual type + scan + suggestions)
+                _buildField(
+                  controller: modelController,
+                  focusNode: modelFocusNode,
+                  suggestions: _modelSuggestions,
+                  labelText: "Model",
+                  hintText: "Type model or tap scan icon",
+                  scanable: true,
                 ),
-                itemReorderCount(),
-                const SizedBox(
-                  height: 4,
+
+                // Sub Category (manual type + suggestions)
+                _buildField(
+                  controller: subCategoryController,
+                  focusNode: subCategoryFocusNode,
+                  suggestions: _subCategorySuggestions,
+                  labelText: AppLocalizations.of(context)?.itemSubCategory ??
+                      "Sub Category",
+                  hintText: "Enter sub category",
                 ),
-                itemDetails(),
-                const SizedBox(
-                  height: 4,
+
+                // Item Options (manual type + suggestions)
+                _buildField(
+                  controller: optionsController,
+                  focusNode: optionsFocusNode,
+                  suggestions: _optionsSuggestions,
+                  labelText: "Item Options",
+                  hintText: "Enter item options",
                 ),
-                const SizedBox(
-                  height: 30,
+
+                // Location (manual type + suggestions)
+                _buildField(
+                  controller: itemLocationController,
+                  focusNode: itemLocationFocusNode,
+                  suggestions: _locationSuggestions,
+                  labelText:
+                      AppLocalizations.of(context)?.itemLocation ?? "Location",
+                  hintText: "Enter location",
                 ),
+
+                // UOM
+                _buildUomDropdown(),
+
+                // Description (manual type + suggestions)
+                _buildField(
+                  controller: itemDetailController,
+                  suggestions: _descriptionSuggestions,
+                  labelText: AppLocalizations.of(context)?.itemDescription ??
+                      "Description",
+                  hintText: "Enter item description",
+                  maxLines: 3,
+                ),
+
+                // SKU / Item Code (Optional - user can generate after entering fields above)
+                _buildField(
+                  controller: itemCodeController,
+                  focusNode: itemCodeFocusNode,
+                  suggestions: _skuSuggestions,
+                  labelText: "SKU / Item Code (Optional)",
+                  hintText: "Enter SKU or tap 'Generate SKU' below",
+                  scanable: true,
+                  onAutoGenerate: _autoGenerateSku,
+                ),
+                Container(
+                  margin: EdgeInsets.symmetric(
+                    horizontal: MediaQuery.of(context).size.width / 12,
+                    vertical: 4,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.deepPurple.shade700,
+                        backgroundColor: Colors.deepPurple.shade50,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          side: BorderSide(color: Colors.deepPurple.shade200),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      ),
+                      icon: const Icon(Icons.auto_awesome, size: 18),
+                      label: const Text(
+                        "Generate SKU from Fields",
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      onPressed: _autoGenerateSku,
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                // Submit button - Clean "Save Item" / "Update Item"
                 SlideAnimation(
                   position: 3,
                   itemCount: 10,
@@ -523,9 +1664,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                   animationController: _animationController,
                   child: CupertinoButton(
                     color: ColorsRes.secondaryButton,
-                    onPressed: () {
-                      btnDisable ? false : submitForm();
-                    },
+                    onPressed: btnDisable ? null : submitForm,
                     child: RichText(
                       text: TextSpan(
                         children: [
@@ -533,30 +1672,34 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                             child: Icon(
                               btnDisable
                                   ? Icons.hourglass_top_rounded
-                                  : Icons.add,
+                                  : (isEditMode
+                                      ? Icons.check_circle_outline
+                                      : Icons.save_rounded),
                               size: 20,
                               color: Colors.black,
                             ),
                           ),
+                          const WidgetSpan(child: SizedBox(width: 8)),
                           TextSpan(
-                            text: btnDisable ? AppLocalizations.of(context)!.checking : AppLocalizations.of(context)!.addItem,
+                            text: btnDisable
+                                ? "Saving..."
+                                : (isEditMode ? "Update Item" : "Save Item"),
                             style: const TextStyle(
-                                fontSize: 17,
-                                color: ColorsRes.black,
-                                fontWeight: FontWeight.bold),
+                              fontSize: 17,
+                              color: ColorsRes.black,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(
-                  height: 10,
-                ),
+                const SizedBox(height: 12),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

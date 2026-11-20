@@ -3,6 +3,9 @@ allprojects {
         google()
         mavenCentral()
     }
+    configurations.all {
+        exclude group: 'com.android.support'
+    }
 }
 
 rootProject.buildDir = "../build"
@@ -11,6 +14,20 @@ subprojects {
 }
 
 
+
+subprojects { subproject ->
+    if (subproject.name != "app") {
+        subproject.afterEvaluate {
+            if (subproject.hasProperty("android")) {
+                if (subproject.android.namespace == null) {
+                    subproject.android {
+                        namespace subproject.group ?: (subproject.name == "blue_thermal_printer" ? "id.kakzaki.blue_thermal_printer" : "com.example.${subproject.name.replaceAll('-', '_')}")
+                    }
+                }
+            }
+        }
+    }
+}
 
 subprojects {
     project.evaluationDependsOn(":app")

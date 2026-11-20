@@ -23,10 +23,12 @@ import 'package:qfix_nitmo_new/screens/siteScreen/siteScreen.dart';
 import 'package:qfix_nitmo_new/screens/splashScreen/splashScreen.dart';
 import 'package:qfix_nitmo_new/screens/trackingScreen/trackingScreen.dart';
 import 'package:qfix_nitmo_new/screens/updateScreen/updateScreen.dart';
+import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
 import 'package:qfix_nitmo_new/screens/workScreen/workScreen.dart';
 
 
 final Map<String, WidgetBuilder> routes = {
+  DashScreen.routeName: (context) => const DashScreen(),
   NoInternetScreen.routeName: (context) => const NoInternetScreen(),
   SplashScreen.routeName: (context) => const SplashScreen(),
   LandingScreen.routeName: (context) => const LandingScreen(),

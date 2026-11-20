@@ -101,12 +101,7 @@ class _MobileQRScanScreenState extends State<MobileQRScanScreen> {
                               await cameraController.toggleTorch();
                               setState(() {});
                             },
-                            child: FutureBuilder(
-                              future: cameraController.switchCamera(),
-                              builder: (context, snapshot) {
-                                return Text('Flash: ${snapshot.data}');
-                              },
-                            )),
+                            child: const Text('Flash')),
                       ),
                       // Container(
                       //   margin: const EdgeInsets.all(8),

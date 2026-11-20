@@ -26,7 +26,7 @@ getCurrentLocation(state, locData, existRefIds) async {
   locData['start_latitude'] = currentLocation!.latitude!.toString();
   locData['start_longitude'] = currentLocation!.longitude!.toString();
 
-  var database = FirebaseDatabase.instance.ref().child("Locations/$randNo");
+  var database = FirebaseDatabase.instance.ref().child("vijaya_holding/locations/$randNo");
 
   if (state) {
     database.set(locData).whenComplete(() {
@@ -48,7 +48,7 @@ getCurrentLocation(state, locData, existRefIds) async {
     for (var i = 0; i < existRefIds.length; i++) {
       var db = FirebaseDatabase.instance
           .ref()
-          .child("Locations/${existRefIds[i]}");
+          .child("vijaya_holding/locations/${existRefIds[i]}");
       await db.update({
         "status": Icons.trending_up_rounded,
       });

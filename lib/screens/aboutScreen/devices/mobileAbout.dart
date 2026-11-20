@@ -119,7 +119,7 @@ class _MobileAboutState extends State<MobileAbout>
                               height: 60,
                             ),
                             const Text(
-                              'build 1.0.5 | 15.11.23',
+                              'build 1.0.6 | 19:11.25',
                               style: TextStyle(
                                   fontSize: 14, fontWeight: FontWeight.w500),
                             ),

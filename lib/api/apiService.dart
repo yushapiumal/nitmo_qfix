@@ -73,15 +73,16 @@ class APIService {
     var values = json.decode(response.body);
 
     if (values['status']) {
-      storage.setItem('userId', values['data']['user_id'].toString());
-      storage.setItem('role', values['data']['role'].toString());
-      storage.setItem('token', values['data']['token'].toString());
-      storage.setItem('sId', values['data']['staff']['s_id'].toString());
-      storage.setItem('name', values['data']['staff']['name'].toString());
-      storage.setItem('contact', values['data']['staff']['contact'].toString());
-      storage.setItem(
+      await storage.ready;
+      await storage.setItem('userId', values['data']['user_id'].toString());
+      await storage.setItem('role', values['data']['role'].toString());
+      await storage.setItem('token', values['data']['token'].toString());
+      await storage.setItem('sId', values['data']['staff']['s_id'].toString());
+      await storage.setItem('name', values['data']['staff']['name'].toString());
+      await storage.setItem('contact', values['data']['staff']['contact'].toString());
+      await storage.setItem(
           'designation', values['data']['staff']['designation'].toString());
-      storage.setItem(
+      await storage.setItem(
           'calling_name', values['data']['staff']['calling_name'].toString());
     } else {
       print('login else');
@@ -576,7 +577,7 @@ class APIService {
 // get item for invoice
 
  Future<List<Item>> fetchItems() async {
-    final url = Uri.parse('http://192.168.1.6:3003/api/items/items');
+    final url = Uri.parse('http://192.168.1.11:3003/api/items/items');
     try {
       final response = await http.get(url);
       print("Items Status code: ${response.statusCode}");
@@ -600,7 +601,7 @@ class APIService {
   }
 
   Future<List<Item>> fetchKits(String baseUrl) async {
-    final url = Uri.parse('$baseUrl/kits/kits');
+    final url = Uri.parse('http://192.168.1.11:3003/api/kits/kits');
     try {
       final response = await http.get(url);
       print("Kits Status code: ${response.statusCode}");
@@ -624,7 +625,7 @@ class APIService {
   }
 
 Future<List<String>> fetchSalesPersons() async {
-    final url = Uri.parse('http://192.168.1.6:3003/api/partners/partners?partnerType=salesperson');
+    final url = Uri.parse('http://192.168.1.11:3003/api/partners/partners?partnerType=salesperson');
     try {
       final response = await http.get(url);
       if (response.statusCode == 200) {
@@ -652,7 +653,7 @@ Future<dynamic> sendInvoice(
     double discount,
   List<Map<String, dynamic>> additionalCharges,
 ) async {
-  final url = Uri.parse('http://192.168.1.6:3003/api/transactions/$documentType');
+  final url = Uri.parse('http://192.168.1.11:3003/api/transactions/$documentType');
 
   final payload = {
     "salesPerson": selectedSalesPerson,
@@ -698,7 +699,7 @@ Future<dynamic> sendInvoice(
   }
 }
   Future<String?> fetchInvoice(String invoiceId) async {
-    const String baseUrl = 'http://192.168.1.6:3003';
+    const String baseUrl = 'http://192.168.1.11:3003';
     final String url = '$baseUrl/api/invoices/$invoiceId/pdf';
     const int maxRetries = 3;
     int attempt = 0;
@@ -733,7 +734,7 @@ Future<dynamic> sendInvoice(
     return null;
   }
   Future<List<String>> fetchSerialNumbers(String itemModel) async {
-    const baseUrl = 'http://192.168.1.6:3003'; 
+    const baseUrl = 'http://192.168.1.11:3003'; 
     final encodedModel = Uri.encodeComponent(itemModel);
     final url = Uri.parse('$baseUrl/api/stock/items/serials/$encodedModel');
 

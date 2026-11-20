@@ -392,12 +392,12 @@ class _MobileHomeState extends State<MobileHome> with TickerProviderStateMixin {
                 );
               }
               return Container(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 90),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 90),
                   child: Center(
                     child: CircularProgressIndicator(
                       valueColor:
-                          const AlwaysStoppedAnimation<Color>(Colors.blue),
+                          AlwaysStoppedAnimation<Color>(Colors.blue),
                     ),
                   ),
                 ),
@@ -431,13 +431,13 @@ class _MobileHomeState extends State<MobileHome> with TickerProviderStateMixin {
                   Container(
                     height: MediaQuery.of(context).size.height / 7,
                     width: MediaQuery.of(context).size.width,
-                    decoration: BoxDecoration(
-                      color: const Color.fromARGB(255, 244, 241, 241),
-                      borderRadius: const BorderRadius.all(Radius.circular(15)),
+                    decoration: const BoxDecoration(
+                      color: Color.fromARGB(255, 244, 241, 241),
+                      borderRadius: BorderRadius.all(Radius.circular(15)),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color.fromARGB(41, 0, 0, 0),
-                          offset: const Offset(2, 5),
+                          color: Color.fromARGB(41, 0, 0, 0),
+                          offset: Offset(2, 5),
                           blurRadius: 10.0,
                           spreadRadius: 0,
                         )

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -132,7 +131,7 @@ class _MobileCreateDocumentScreenState
       _isLoading = true;
     });
     try {
-      const baseUrl = 'http://192.168.1.6:3003/api';
+      const baseUrl = 'http://192.168.1.11:3003/api';
       List<Item> items = [];
       List<Item> kits = [];
       if (group == 'item') {
@@ -179,59 +178,73 @@ class _MobileCreateDocumentScreenState
   }
   // final Map<String, List<String>> _serialNumberCache = {};
 
-  Future<void> _fetchSerialNumbers(int index, String itemModel,
-      {int? subItemIndex}) async {
-    print(
-        'Fetching serial numbers for itemModel: $itemModel, index: $index, subItemIndex: $subItemIndex');
+ Future<void> _fetchSerialNumbers(int index, String itemModel,
+    {int? subItemIndex}) async {
+  print(
+      'Fetching serial numbers for itemModel: $itemModel, index: $index, subItemIndex: $subItemIndex');
 
-    if (itemModel.isEmpty || itemModel == 'N/A') {
-      setState(() {
-        if (subItemIndex != null && _selectedItems[index].subItems != null) {
-          _selectedItems[index].subItems![subItemIndex].serialNumbers = [];
-        } else {
-          _selectedItems[index].serialNumbers = [];
+  if (itemModel.isEmpty || itemModel == 'N/A') {
+    setState(() {
+      if (subItemIndex != null) {
+        _selectedItems[index].subItems ??= [];
+        if (subItemIndex >= _selectedItems[index].subItems!.length) {
+          _selectedItems[index].subItems!.add(SelectedItem(serialNumbers: []));
         }
-      });
-      return;
-    }
-
-    try {
-      final serials = await apiService.fetchSerialNumbers(itemModel);
-      print('Fetched serial numbers: $serials');
-
-      if (serials.isEmpty) {
-        Fluttertoast.showToast(
-          msg: 'Item not in stock',
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.BOTTOM,
-        );
+        _selectedItems[index].subItems![subItemIndex].serialNumbers = [];
+      } else {
+        _selectedItems[index].serialNumbers = [];
       }
+    });
+    return;
+  }
 
-      setState(() {
-        if (subItemIndex != null && _selectedItems[index].subItems != null) {
-          _selectedItems[index].subItems![subItemIndex].serialNumbers = serials;
-        } else {
-          _selectedItems[index].serialNumbers = serials;
-        }
-      });
-    } catch (e) {
-      print('Error fetching serial numbers: $e');
+  try {
+    final serials = await apiService.fetchSerialNumbers(itemModel);
+    print('Fetched serial numbers: $serials');
 
+    if (serials.isEmpty) {
       Fluttertoast.showToast(
-        msg: 'Failed to fetch serial numbers',
+        msg: 'Item not in stock',
         toastLength: Toast.LENGTH_SHORT,
         gravity: ToastGravity.BOTTOM,
       );
-
-      setState(() {
-        if (subItemIndex != null && _selectedItems[index].subItems != null) {
-          _selectedItems[index].subItems![subItemIndex].serialNumbers = [];
-        } else {
-          _selectedItems[index].serialNumbers = [];
-        }
-      });
     }
+
+    setState(() {
+      if (subItemIndex != null) {
+        _selectedItems[index].subItems ??= [];
+        if (subItemIndex >= _selectedItems[index].subItems!.length) {
+          _selectedItems[index].subItems!.add(SelectedItem(serialNumbers: serials));
+        } else {
+          _selectedItems[index].subItems![subItemIndex].serialNumbers = serials;
+        }
+      } else {
+        _selectedItems[index].serialNumbers = serials;
+      }
+    });
+  } catch (e) {
+    print('Error fetching serial numbers: $e');
+
+    Fluttertoast.showToast(
+      msg: 'Failed to fetch serial numbers',
+      toastLength: Toast.LENGTH_SHORT,
+      gravity: ToastGravity.BOTTOM,
+    );
+
+    setState(() {
+      if (subItemIndex != null) {
+        _selectedItems[index].subItems ??= [];
+        if (subItemIndex >= _selectedItems[index].subItems!.length) {
+          _selectedItems[index].subItems!.add(SelectedItem(serialNumbers: []));
+        } else {
+          _selectedItems[index].subItems![subItemIndex].serialNumbers = [];
+        }
+      } else {
+        _selectedItems[index].serialNumbers = [];
+      }
+    });
   }
+}
 
   Future<String?> _scanSerialNumber() async {
     try {
@@ -507,30 +520,40 @@ class _MobileCreateDocumentScreenState
     }
   }
 
-  double _calculateTotalPrice() {
-    double itemsTotal = _selectedItems.fold(0, (sum, item) {
-      if (item.item == null ||
-          item.quantity == 0 ||
-          _selectedPriceType == null) {
-        return sum;
-      }
-      double itemTotal =
-          item.getSelectedPrice(_selectedPriceType!) * item.quantity;
+double _calculateTotalPrice() {
+  double itemsTotal = _selectedItems.fold(0, (sum, item) {
+    if (item.item == null ||
+        item.quantity == 0 ||
+        _selectedPriceType == null) {
+      return sum;
+    }
+    double itemTotal = item.getSelectedPrice(_selectedPriceType!) * item.quantity;
+    if (item.item is Kit) {
+      double additionalSubItemsTotal = 0;
       if (item.subItems != null) {
-        itemTotal += item.subItems!.fold(0, (subSum, subItem) {
+        final kitItems = (item.item as Kit).kitItems;
+        additionalSubItemsTotal = item.subItems!.fold(0, (subSum, subItem) {
           if (subItem.item == null || subItem.quantity == 0) return subSum;
-          return subSum +
-              (subItem.getSelectedPrice(_selectedPriceType!) *
-                  subItem.quantity);
+          bool isDefaultKitItem = kitItems.entries.any(
+              (entry) => entry.value.itemModel == subItem.item!.itemModel &&
+                  entry.value.itemDescription == subItem.item!.itemDescription);
+          if (!isDefaultKitItem) {
+            return subSum +
+                (subItem.getSelectedPrice(_selectedPriceType!) * subItem.quantity);
+          }
+          return subSum;
         });
       }
-      return sum + itemTotal;
-    });
-    double additionalTotal =
-        _additionalAmounts.fold(0, (sum, amount) => sum + amount);
-    double discount = double.tryParse(_invoiceDiscountController.text) ?? 0.0;
-    return (itemsTotal + additionalTotal - discount).clamp(0, double.infinity);
-  }
+      return sum + itemTotal + additionalSubItemsTotal;
+    }
+    return sum + itemTotal;
+  });
+  double additionalTotal =
+      _additionalAmounts.fold(0, (sum, amount) => sum + amount);
+  double discount = double.tryParse(_invoiceDiscountController.text) ?? 0.0;
+  return (itemsTotal + additionalTotal - discount).clamp(0, double.infinity);
+}
+
 
   @override
   Widget build(BuildContext context) {
@@ -1307,12 +1330,16 @@ class ItemsKitsPage extends StatefulWidget {
   final String? selectedGroup;
   final String? selectedPriceType;
   final String documentType;
-  final Function(BuildContext, {required bool isKit, int? parentKitIndex}) onAddItemRow;
-  final Function(BuildContext, SelectedItem, {int? parentKitIndex}) onEditItemRow;
+  final Function(BuildContext, {required bool isKit, int? parentKitIndex})
+      onAddItemRow;
+  final Function(BuildContext, SelectedItem, {int? parentKitIndex})
+      onEditItemRow;
   final Function(int, {int? parentKitIndex}) onRemoveItemRow;
-  final Function(BuildContext, SelectedItem, int, {int? subItemIndex}) onSerialNumberTap;
-  final Future<void> Function(int, String, {int? subItemIndex}) fetchSerialNumbers;
- 
+  final Function(BuildContext, SelectedItem, int, {int? subItemIndex})
+      onSerialNumberTap;
+  final Future<void> Function(int, String, {int? subItemIndex})
+      fetchSerialNumbers;
+
   const ItemsKitsPage({
     Key? key,
     required this.selectedItems,
@@ -1327,17 +1354,13 @@ class ItemsKitsPage extends StatefulWidget {
     required this.onRemoveItemRow,
     required this.onSerialNumberTap,
     required this.fetchSerialNumbers,
-   
   }) : super(key: key);
-  
 
   @override
   State<ItemsKitsPage> createState() => _ItemsKitsPageState();
 }
 
-
 class _ItemsKitsPageState extends State<ItemsKitsPage> {
-  
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
@@ -1370,7 +1393,9 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
                     ),
                   ],
                   const SizedBox(height: 16),
-                  if (widget.availableItems.isEmpty && widget.availableKits.isEmpty && !widget.isLoading)
+                  if (widget.availableItems.isEmpty &&
+                      widget.availableKits.isEmpty &&
+                      !widget.isLoading)
                     const Center(
                       child: Text(
                         'No items or kits available',
@@ -1385,10 +1410,13 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
                           'Add Kit',
                           style: TextStyle(color: Colors.white),
                         ),
-                        onPressed: widget.availableKits.isNotEmpty ? () => widget.onAddItemRow(context, isKit: true) : null,
+                        onPressed: widget.availableKits.isNotEmpty
+                            ? () => widget.onAddItemRow(context, isKit: true)
+                            : null,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.blue,
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 12, horizontal: 24),
                         ),
                       ),
                     ] else if (widget.selectedGroup == 'item') ...[
@@ -1398,10 +1426,13 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
                           'Add Item',
                           style: TextStyle(color: Colors.white),
                         ),
-                        onPressed: widget.availableItems.isNotEmpty ? () => widget.onAddItemRow(context, isKit: false) : null,
+                        onPressed: widget.availableItems.isNotEmpty
+                            ? () => widget.onAddItemRow(context, isKit: false)
+                            : null,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.blue,
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 12, horizontal: 24),
                         ),
                       ),
                     ],
@@ -1415,7 +1446,9 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
             key: const ValueKey('selectedItemsList'),
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: widget.selectedItems.where((item) => item.item != null && item.quantity > 0).length,
+            itemCount: widget.selectedItems
+                .where((item) => item.item != null && item.quantity > 0)
+                .length,
             itemBuilder: (context, index) {
               final validItems = widget.selectedItems
                   .asMap()
@@ -1510,53 +1543,102 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
                                     ...kitItems.entries.toList().asMap().entries.map((entry) {
                                       final subIndex = entry.key;
                                       final kitItem = entry.value.value;
-                                      final kitItemSelected = selectedItem.subItems != null && subIndex < selectedItem.subItems!.length
+                                      final subItem = selectedItem.subItems != null && subIndex < selectedItem.subItems!.length
                                           ? selectedItem.subItems![subIndex]
-                                          : SelectedItem(
-                                              item: kitItem,
-                                              quantity: kitItem.itemQuantity,
-                                              serialNumbers: [],
-                                              selectedSerialNumbers: [],
-                                            );
+                                          : null;
+                                      final hasSubItem = subItem != null && subItem.item != null && subItem.quantity > 0;
                                       return Padding(
                                         padding: const EdgeInsets.only(left: 8.0, top: 4.0),
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            GestureDetector(
-                                              onTap: () {
-                                                Navigator.push(
-                                                  context,
-                                                  MaterialPageRoute(
-                                                    builder: (context) => AddItemPage(
-                                                      availableItems: widget.availableItems,
-                                                      selectedGroup: 'item',
-                                                      selectedPriceType: widget.selectedPriceType,
-                                                      documentType: widget.documentType,
-                                                      onItemSelected: (SelectedItem newItem) {
-                                                        setState(() {
-                                                          selectedItem.subItems ??= [];
-                                                          if (subIndex < selectedItem.subItems!.length) {
+                                            if (!hasSubItem)
+                                              GestureDetector(
+                                                onTap: () {
+                                                  final kitItemSelected = SelectedItem(
+                                                    item: kitItem,
+                                                    quantity: kitItem.itemQuantity,
+                                                    serialNumbers: [],
+                                                    selectedSerialNumbers: [],
+                                                  );
+                                                  setState(() {
+                                                    selectedItem.subItems ??= [];
+                                                    while (subIndex >= selectedItem.subItems!.length) {
+                                                      selectedItem.subItems!.add(SelectedItem());
+                                                    }
+                                                    selectedItem.subItems![subIndex] = kitItemSelected;
+                                                  });
+                                                  Navigator.push(
+                                                    context,
+                                                    MaterialPageRoute(
+                                                      builder: (context) => AddItemPage(
+                                                        availableItems: widget.availableItems,
+                                                        selectedGroup: 'item',
+                                                        selectedPriceType: widget.selectedPriceType,
+                                                        documentType: widget.documentType,
+                                                        onItemSelected: (newItem) {
+                                                          setState(() {
                                                             selectedItem.subItems![subIndex] = newItem;
-                                                          } else {
-                                                            selectedItem.subItems!.add(newItem);
+                                                          });
+                                                          Navigator.pop(context);
+                                                        },
+                                                        onSerialNumberTap: (item) async {
+                                                          if (item.quantity == 0) {
+                                                            Fluttertoast.showToast(
+                                                              msg: 'Please enter a valid quantity first',
+                                                              toastLength: Toast.LENGTH_SHORT,
+                                                              gravity: ToastGravity.BOTTOM,
+                                                              backgroundColor: Colors.red,
+                                                              textColor: Colors.white,
+                                                              fontSize: 16.0,
+                                                            );
+                                                            return;
                                                           }
-                                                        });
-                                                        Navigator.pop(context);
-                                                      },
-                                                      onSerialNumberTap: (SelectedItem item) async {
-                                                        if (item.quantity == 0) {
-                                                          Fluttertoast.showToast(
-                                                            msg: 'Please enter a valid quantity first',
-                                                            toastLength: Toast.LENGTH_SHORT,
-                                                            gravity: ToastGravity.BOTTOM,
-                                                            backgroundColor: Colors.red,
-                                                            textColor: Colors.white,
-                                                            fontSize: 16.0,
-                                                          );
-                                                          return;
+                                                          if (item.serialNumbers.isEmpty) {
+                                                            Fluttertoast.showToast(
+                                                              msg: 'This item is not in stock',
+                                                              toastLength: Toast.LENGTH_SHORT,
+                                                              gravity: ToastGravity.BOTTOM,
+                                                              backgroundColor: Colors.orange,
+                                                              textColor: Colors.white,
+                                                              fontSize: 16.0,
+                                                            );
+                                                            return;
+                                                          }
+                                                          await widget.onSerialNumberTap(context, item, originalIndex, subItemIndex: subIndex);
+                                                        },
+                                                        fetchSerialNumbers: (itemModel) async {
+                                                          await widget.fetchSerialNumbers(originalIndex, itemModel, subItemIndex: subIndex);
+                                                          return selectedItem.subItems![subIndex].serialNumbers;
+                                                        },
+                                                        selectedItem: kitItemSelected,
+                                                        initialItemName: kitItem.itemDescription,
+                                                        initialItemModel: kitItem.itemModel,
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                                child: Text(
+                                                  '- ${kitItem.itemDescription}',
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 14,
+                                                    decoration: TextDecoration.underline,
+                                                  ),
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                              )
+                                            else
+                                              InkWell(
+                                                onTap: widget.documentType.toLowerCase() == 'invoice' &&
+                                                        subItem!.item!.itemModel.isNotEmpty &&
+                                                        subItem.item!.itemModel != 'N/A'
+                                                    ? () async {
+                                                        if (subItem.serialNumbers.isEmpty) {
+                                                          await widget.fetchSerialNumbers(originalIndex, subItem.item!.itemModel, subItemIndex: subIndex);
                                                         }
-                                                        if (item.serialNumbers.isEmpty) {
+                                                        final updatedItem = selectedItem.subItems![subIndex];
+                                                        if (updatedItem.serialNumbers.isEmpty) {
                                                           Fluttertoast.showToast(
                                                             msg: 'This item is not in stock',
                                                             toastLength: Toast.LENGTH_SHORT,
@@ -1565,36 +1647,151 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
                                                             textColor: Colors.white,
                                                             fontSize: 16.0,
                                                           );
-                                                          return;
+                                                        } else {
+                                                          widget.onSerialNumberTap(context, updatedItem, originalIndex, subItemIndex: subIndex);
                                                         }
-                                                        await widget.onSerialNumberTap(context, item, originalIndex, subItemIndex: subIndex);
-                                                      },
-                                                      fetchSerialNumbers: (String itemModel) async {
-                                                        try {
-                                                          await widget.fetchSerialNumbers(originalIndex, itemModel, subItemIndex: subIndex);
-                                                          return selectedItem.subItems != null && subIndex < selectedItem.subItems!.length
-                                                              ? selectedItem.subItems![subIndex].serialNumbers
-                                                              : [];
-                                                        } catch (e) {
-                                                          return [];
-                                                        }
-                                                      },
-                                                      initialItemName: kitItem.itemDescription,
-                                                      initialItemModel: kitItem.itemModel, // Pass the item model here
+                                                      }
+                                                    : null,
+                                                child: Text(
+                                                  '- ${subItem.item!.itemDescription}',
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 14,
+                                                    decoration: widget.documentType.toLowerCase() == 'invoice' &&
+                                                            subItem.item!.itemModel.isNotEmpty &&
+                                                            subItem.item!.itemModel != 'N/A'
+                                                        ? TextDecoration.underline
+                                                        : null,
+                                                  ),
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                            if (hasSubItem) ...[
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                'Quantity: ${subItem!.quantity}',
+                                                style: const TextStyle(fontSize: 12),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                'Model: ${subItem.item!.itemModel}',
+                                                style: const TextStyle(fontSize: 12),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              if (widget.documentType.toLowerCase() == 'invoice' &&
+                                                  subItem.item!.itemModel.isNotEmpty &&
+                                                  subItem.item!.itemModel != 'N/A') ...[
+                                                InkWell(
+                                                  onTap: () async {
+                                                    if (subItem.serialNumbers.isEmpty) {
+                                                      await widget.fetchSerialNumbers(originalIndex, subItem.item!.itemModel, subItemIndex: subIndex);
+                                                    }
+                                                    final updatedItem = selectedItem.subItems![subIndex];
+                                                    if (updatedItem.serialNumbers.isEmpty) {
+                                                      Fluttertoast.showToast(
+                                                        msg: 'This item is not in stock',
+                                                        toastLength: Toast.LENGTH_SHORT,
+                                                        gravity: ToastGravity.BOTTOM,
+                                                        backgroundColor: Colors.orange,
+                                                        textColor: Colors.white,
+                                                        fontSize: 16.0,
+                                                      );
+                                                    } else {
+                                                      widget.onSerialNumberTap(context, updatedItem, originalIndex, subItemIndex: subIndex);
+                                                    }
+                                                  },
+                                                  child: Container(
+                                                    padding: const EdgeInsets.all(8),
+                                                    decoration: BoxDecoration(
+                                                      color: subItem.selectedSerialNumbers.isNotEmpty ? Colors.yellow : Colors.grey.shade200,
+                                                      borderRadius: BorderRadius.circular(4),
+                                                    ),
+                                                    child: Text(
+                                                      subItem.serialNumbers.isEmpty
+                                                          ? 'No serial numbers available'
+                                                          : 'S/N: ${subItem.selectedSerialNumbers.isEmpty ? 'Tap to scan' : subItem.selectedSerialNumbers.join(', ')}',
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight: FontWeight.bold,
+                                                        color: Colors.black,
+                                                      ),
+                                                      overflow: TextOverflow.ellipsis,
                                                     ),
                                                   ),
-                                                );
-                                              },
-                                              child: Text(
-                                                '- ${kitItem.itemDescription}',
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w600,
-                                                  fontSize: 14,
-                                                  decoration: TextDecoration.underline,
                                                 ),
-                                                overflow: TextOverflow.ellipsis,
+                                              ],
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                'Price (${widget.selectedPriceType ?? 'retail'}): Rs${subItem.getSelectedPrice(widget.selectedPriceType ?? 'retail').toStringAsFixed(2)}',
+                                                style: const TextStyle(fontSize: 12),
                                               ),
-                                            ),
+                                            ],
+                                            if (hasSubItem) ...[
+                                              Row(
+                                                children: [
+                                                  IconButton(
+                                                    icon: const Icon(Icons.edit, color: Colors.blue, size: 20),
+                                                    tooltip: 'Edit Item',
+                                                    onPressed: () {
+                                                      Navigator.push(
+                                                        context,
+                                                        MaterialPageRoute(
+                                                          builder: (context) => AddItemPage(
+                                                            availableItems: widget.availableItems,
+                                                            selectedGroup: 'item',
+                                                            selectedPriceType: widget.selectedPriceType,
+                                                            documentType: widget.documentType,
+                                                            onItemSelected: (editedItem) {
+                                                              setState(() {
+                                                                selectedItem.subItems![subIndex] = editedItem;
+                                                              });
+                                                              Navigator.pop(context);
+                                                            },
+                                                            onSerialNumberTap: (item) async {
+                                                              if (item.quantity == 0) {
+                                                                Fluttertoast.showToast(
+                                                                  msg: 'Please enter a valid quantity first',
+                                                                  toastLength: Toast.LENGTH_SHORT,
+                                                                  gravity: ToastGravity.BOTTOM,
+                                                                  backgroundColor: Colors.red,
+                                                                  textColor: Colors.white,
+                                                                  fontSize: 16.0,
+                                                                );
+                                                                return;
+                                                              }
+                                                              if (item.serialNumbers.isEmpty) {
+                                                                Fluttertoast.showToast(
+                                                                  msg: 'This item is not in stock',
+                                                                  toastLength: Toast.LENGTH_SHORT,
+                                                                  gravity: ToastGravity.BOTTOM,
+                                                                  backgroundColor: Colors.orange,
+                                                                  textColor: Colors.white,
+                                                                  fontSize: 16.0,
+                                                                );
+                                                                return;
+                                                              }
+                                                              await widget.onSerialNumberTap(context, item, originalIndex, subItemIndex: subIndex);
+                                                            },
+                                                            fetchSerialNumbers: (itemModel) async {
+                                                              await widget.fetchSerialNumbers(originalIndex, itemModel, subItemIndex: subIndex);
+                                                              return subItem.serialNumbers;
+                                                            },
+                                                            selectedItem: subItem,
+                                                            initialItemName: subItem.item!.itemDescription,
+                                                            initialItemModel: subItem.item!.itemModel,
+                                                          ),
+                                                        ),
+                                                      );
+                                                    },
+                                                  ),
+                                                  IconButton(
+                                                    icon: const Icon(Icons.delete, color: Colors.red, size: 20),
+                                                    tooltip: 'Remove Item',
+                                                    onPressed: () => widget.onRemoveItemRow(subIndex, parentKitIndex: originalIndex),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
                                           ],
                                         ),
                                       );
@@ -1700,144 +1897,6 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
                             ),
                           ),
                         ),
-                        if (selectedItem.subItems != null && selectedItem.subItems!.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          ListView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: selectedItem.subItems!.length,
-                            itemBuilder: (context, subIndex) {
-                              final subItem = selectedItem.subItems![subIndex];
-                              if (subItem.item == null || subItem.quantity == 0) {
-                                return const SizedBox();
-                              }
-                              return Padding(
-                                padding: const EdgeInsets.only(left: 16.0, top: 8.0),
-                                child: Card(
-                                  elevation: 1,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(8.0),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              GestureDetector(
-                                                onTap: () {
-                                                  Navigator.push(
-                                                    context,
-                                                    MaterialPageRoute(
-                                                      builder: (context) => AddItemPage(
-                                                        availableItems: widget.availableItems,
-                                                        selectedGroup: 'item',
-                                                        selectedPriceType: widget.selectedPriceType,
-                                                        documentType: widget.documentType,
-                                                        onItemSelected: (SelectedItem editedItem) {
-                                                          setState(() {
-                                                            selectedItem.subItems![subIndex] = editedItem;
-                                                          });
-                                                          Navigator.pop(context);
-                                                        },
-                                                        onSerialNumberTap: (SelectedItem item) async {
-                                                          if (item.quantity == 0) {
-                                                            Fluttertoast.showToast(
-                                                              msg: 'Please enter a valid quantity first',
-                                                              toastLength: Toast.LENGTH_SHORT,
-                                                              gravity: ToastGravity.BOTTOM,
-                                                              backgroundColor: Colors.red,
-                                                              textColor: Colors.white,
-                                                              fontSize: 16.0,
-                                                            );
-                                                            return;
-                                                          }
-                                                          if (item.serialNumbers.isEmpty) {
-                                                            Fluttertoast.showToast(
-                                                              msg: 'This item is not in stock',
-                                                              toastLength: Toast.LENGTH_SHORT,
-                                                              gravity: ToastGravity.BOTTOM,
-                                                              backgroundColor: Colors.orange,
-                                                              textColor: Colors.white,
-                                                              fontSize: 16.0,
-                                                            );
-                                                            return;
-                                                          }
-                                                          await widget.onSerialNumberTap(context, item, originalIndex, subItemIndex: subIndex);
-                                                        },
-                                                        fetchSerialNumbers: (String itemModel) async {
-                                                          try {
-                                                            await widget.fetchSerialNumbers(originalIndex, itemModel, subItemIndex: subIndex);
-                                                            return subItem.serialNumbers;
-                                                          } catch (e) {
-                                                            return [];
-                                                          }
-                                                        },
-                                                        selectedItem: subItem,
-                                                        initialItemName: subItem.item!.itemDescription,
-                                                        initialItemModel: subItem.item!.itemModel, // Pass the item model here
-                                                      ),
-                                                    ),
-                                                  );
-                                                },
-                                                child: Text(
-                                                  subItem.item!.itemDescription,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w600,
-                                                    fontSize: 14,
-                                                    decoration: TextDecoration.underline,
-                                                  ),
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'Quantity: ${subItem.quantity}',
-                                                style: const TextStyle(fontSize: 12),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'Model: ${subItem.item!.itemModel}',
-                                                style: const TextStyle(fontSize: 12),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'Price (${widget.selectedPriceType ?? 'retail'}): Rs${subItem.getSelectedPrice(widget.selectedPriceType ?? 'retail').toStringAsFixed(2)}',
-                                                style: const TextStyle(fontSize: 12),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'Price (${widget.selectedPriceType ?? 'retail'}): Rs${subItem.getSelectedPrice(widget.selectedPriceType ?? 'retail').toStringAsFixed(2)}',
-                                                style: const TextStyle(fontSize: 12),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'Total Price: Rs${(subItem.getSelectedPrice(widget.selectedPriceType ?? 'retail') * subItem.quantity).toStringAsFixed(2)}',
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w600,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        IconButton(
-                                          icon: const Icon(Icons.edit, color: Colors.blue, size: 20),
-                                          tooltip: 'Edit Item',
-                                          onPressed: () => widget.onEditItemRow(context, subItem, parentKitIndex: originalIndex),
-                                        ),
-                                        IconButton(
-                                          icon: const Icon(Icons.delete, color: Colors.red, size: 20),
-                                          tooltip: 'Remove Item',
-                                          onPressed: () => widget.onRemoveItemRow(subIndex, parentKitIndex: originalIndex),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
                       ],
                     ],
                   ),
@@ -1860,7 +1919,7 @@ class AddItemPage extends StatefulWidget {
   final Future<List<String>> Function(String) fetchSerialNumbers;
   final SelectedItem? selectedItem;
   final String? initialItemName;
-   final String? initialItemModel;
+  final String? initialItemModel;
 
   const AddItemPage({
     Key? key,
@@ -1873,7 +1932,7 @@ class AddItemPage extends StatefulWidget {
     required this.fetchSerialNumbers,
     this.selectedItem,
     this.initialItemName,
-     this.initialItemModel,
+    this.initialItemModel,
   }) : super(key: key);
 
   @override
@@ -1884,6 +1943,7 @@ class _AddItemPageState extends State<AddItemPage> {
   final _formKey = GlobalKey<FormState>();
   late SelectedItem _newItem;
   String? _selectedItemId;
+  bool _isLoadingSerialNumbers = false;
 
   @override
   void initState() {
@@ -1893,32 +1953,47 @@ class _AddItemPageState extends State<AddItemPage> {
         : SelectedItem();
     if (widget.selectedItem != null) {
       _selectedItemId = widget.selectedItem!.item?.id;
-      _newItem.quantityController.text = widget.selectedItem!.quantity.toString();
-      // FIX: Fetch serial numbers if needed
-      if (widget.documentType.toLowerCase() == 'invoice' &&
-          widget.selectedGroup != 'kit' &&
-          _newItem.item != null &&
-          _newItem.item!.itemModel.isNotEmpty &&
-          _newItem.item!.itemModel != 'N/A' &&
-          _newItem.serialNumbers.isEmpty) {
-        widget.fetchSerialNumbers(_newItem.item!.itemModel).then((serialNumbers) {
-          setState(() {
-            _newItem.serialNumbers = serialNumbers;
-          });
-        });
-      }
-    } else if (widget.initialItemName != null) {
-      final initialItem = widget.availableItems.firstWhere(
-        (item) => item.itemDescription == widget.initialItemName,
-        orElse: () => widget.availableItems.isNotEmpty
-            ? widget.availableItems.first
-            : Item(
+      _newItem.quantityController.text =
+          widget.selectedItem!.quantity.toString();
+      if (_selectedItemId != null && !widget.availableItems.any((item) => item.id == _selectedItemId)) {
+        final initialItem = widget.availableItems.firstWhere(
+          (item) =>
+              item.itemDescription == widget.selectedItem!.item!.itemDescription ||
+              item.itemModel == widget.selectedItem!.item!.itemModel,
+          orElse: () => Item(
                 id: '',
                 itemName: '',
                 itemDescription: '',
                 itemQuantity: 0,
                 itemModel: '',
-                itemTag: '', itemRetailPrice: 0, itemsPeriodPrice: {},
+                itemTag: '',
+                itemRetailPrice: 0,
+                itemsPeriodPrice: {},
+              ),
+        );
+        if (initialItem.id.isNotEmpty) {
+          _selectedItemId = initialItem.id;
+          _newItem.item = initialItem;
+        } else {
+          _selectedItemId = null;
+        }
+      }
+      _fetchSerialNumbersIfNeeded();
+    } else if (widget.initialItemName != null ||
+        widget.initialItemModel != null) {
+      final initialItem = widget.availableItems.firstWhere(
+        (item) =>
+            item.itemDescription == widget.initialItemName ||
+            item.itemModel == widget.initialItemModel,
+        orElse: () => Item(
+                id: '',
+                itemName: '',
+                itemDescription: '',
+                itemQuantity: 0,
+                itemModel: '',
+                itemTag: '',
+                itemRetailPrice: 0,
+                itemsPeriodPrice: {},
               ),
       );
       if (initialItem.id.isNotEmpty) {
@@ -1926,10 +2001,55 @@ class _AddItemPageState extends State<AddItemPage> {
         _newItem.item = initialItem;
         _newItem.quantity = 1;
         _newItem.quantityController.text = '1';
+        _fetchSerialNumbersIfNeeded();
+      } else {
+        // Log if no matching item is found
+        print(
+            'No matching item found for initialItemName: ${widget.initialItemName}, initialItemModel: ${widget.initialItemModel}');
       }
     } else {
       _newItem.quantityController.text = '1';
       _newItem.quantity = 1;
+    }
+  }
+
+  void _fetchSerialNumbersIfNeeded() async {
+    if (widget.documentType.toLowerCase() == 'invoice' &&
+        widget.selectedGroup != 'kit' &&
+        _newItem.item != null &&
+        _newItem.item!.itemModel.isNotEmpty &&
+        _newItem.item!.itemModel != 'N/A' &&
+        _newItem.serialNumbers.isEmpty) {
+      setState(() {
+        _isLoadingSerialNumbers = true;
+      });
+      print(
+          'Initiating serial number fetch for itemModel: ${_newItem.item!.itemModel}');
+      try {
+        final serialNumbers =
+            await widget.fetchSerialNumbers(_newItem.item!.itemModel);
+        print(
+            'Fetched serial numbers for ${_newItem.item!.itemModel}: $serialNumbers');
+        setState(() {
+          _newItem.serialNumbers = serialNumbers;
+          _isLoadingSerialNumbers = false;
+        });
+      } catch (e) {
+        print(
+            'Error fetching serial numbers for ${_newItem.item!.itemModel}: $e');
+        setState(() {
+          _isLoadingSerialNumbers = false;
+          _newItem.serialNumbers = [];
+        });
+        Fluttertoast.showToast(
+          msg: 'Failed to fetch serial numbers',
+          toastLength: Toast.LENGTH_SHORT,
+          gravity: ToastGravity.BOTTOM,
+          backgroundColor: Colors.red,
+          textColor: Colors.white,
+          fontSize: 16.0,
+        );
+      }
     }
   }
 
@@ -1944,7 +2064,8 @@ class _AddItemPageState extends State<AddItemPage> {
   void _onItemChanged(String? newId) async {
     setState(() {
       if (newId != null) {
-        final selected = widget.availableItems.firstWhere((item) => item.id == newId);
+        final selected =
+            widget.availableItems.firstWhere((item) => item.id == newId);
         _newItem.item = selected;
         _selectedItemId = newId;
         if (widget.selectedItem == null) {
@@ -1962,16 +2083,7 @@ class _AddItemPageState extends State<AddItemPage> {
         _newItem.selectedSerialNumbers = [];
       }
     });
-    if (newId != null &&
-        widget.documentType.toLowerCase() == 'invoice' &&
-        widget.selectedGroup != 'kit' &&
-        _newItem.item!.itemModel.isNotEmpty &&
-        _newItem.item!.itemModel != 'N/A') {
-      final serialNumbers = await widget.fetchSerialNumbers(_newItem.item!.itemModel);
-      setState(() {
-        _newItem.serialNumbers = serialNumbers;
-      });
-    }
+    _fetchSerialNumbersIfNeeded();
   }
 
   void _onQuantityChanged(String value) {
@@ -1980,7 +2092,8 @@ class _AddItemPageState extends State<AddItemPage> {
       if (newQuantity != null && newQuantity > 0) {
         _newItem.quantity = newQuantity;
         if (_newItem.selectedSerialNumbers.length > newQuantity) {
-          _newItem.selectedSerialNumbers = _newItem.selectedSerialNumbers.sublist(0, newQuantity);
+          _newItem.selectedSerialNumbers =
+              _newItem.selectedSerialNumbers.sublist(0, newQuantity);
         }
       } else {
         _newItem.quantity = 0;
@@ -2002,7 +2115,7 @@ class _AddItemPageState extends State<AddItemPage> {
       );
       return;
     }
-    if (_newItem.serialNumbers.isEmpty) {
+    if (_newItem.serialNumbers.isEmpty && !_isLoadingSerialNumbers) {
       Fluttertoast.showToast(
         msg: 'This item is not in stock',
         toastLength: Toast.LENGTH_SHORT,
@@ -2045,7 +2158,9 @@ class _AddItemPageState extends State<AddItemPage> {
                   const SizedBox(height: 16),
                   DropdownButtonFormField<String>(
                     decoration: InputDecoration(
-                      labelText: widget.selectedGroup == 'kit' ? 'Select Kit' : 'Select Item',
+                      labelText: widget.selectedGroup == 'kit'
+                          ? 'Select Kit'
+                          : 'Select Item',
                       border: const OutlineInputBorder(),
                     ),
                     value: _selectedItemId,
@@ -2053,7 +2168,9 @@ class _AddItemPageState extends State<AddItemPage> {
                       return DropdownMenuItem<String>(
                         value: item.id,
                         child: Text(
-                          widget.selectedGroup == 'kit' ? item.itemName : item.itemDescription,
+                          widget.selectedGroup == 'kit'
+                              ? item.itemName
+                              : item.itemDescription,
                           overflow: TextOverflow.ellipsis,
                         ),
                       );
@@ -2098,7 +2215,7 @@ class _AddItemPageState extends State<AddItemPage> {
                         _newItem.item!.itemModel != 'N/A') ...[
                       const SizedBox(height: 16),
                       InkWell(
-                        onTap: _newItem.serialNumbers.isNotEmpty ? _onScanTap : null,
+                        onTap: _isLoadingSerialNumbers ? null : _onScanTap,
                         child: Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
@@ -2107,17 +2224,21 @@ class _AddItemPageState extends State<AddItemPage> {
                                 : Colors.grey.shade200,
                             borderRadius: BorderRadius.circular(4),
                           ),
-                          child: Text(
-                            _newItem.selectedSerialNumbers.isEmpty
-                                ? (_newItem.serialNumbers.isNotEmpty ? 'Tap to scan' : 'No S/N available')
-                                : 'S/N: ${_newItem.selectedSerialNumbers.join(', ')}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: _isLoadingSerialNumbers
+                              ? const Center(child: CircularProgressIndicator())
+                              : Text(
+                                  _newItem.serialNumbers.isEmpty
+                                      ? 'No serial numbers available'
+                                      : _newItem.selectedSerialNumbers.isEmpty
+                                          ? 'Tap to scan'
+                                          : 'S/N: ${_newItem.selectedSerialNumbers.join(', ')}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.black,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                         ),
                       ),
                     ],
@@ -2130,7 +2251,8 @@ class _AddItemPageState extends State<AddItemPage> {
                   const SizedBox(height: 16),
                   Text(
                     'Total Price: Rs${(_newItem.getSelectedPrice(widget.selectedPriceType ?? '') * _newItem.quantity).toStringAsFixed(2)}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 14),
                   ),
                   const SizedBox(height: 24),
                   ElevatedButton(
@@ -2141,7 +2263,8 @@ class _AddItemPageState extends State<AddItemPage> {
                             _newItem.item != null &&
                             _newItem.item!.itemModel.isNotEmpty &&
                             _newItem.item!.itemModel != 'N/A' &&
-                            _newItem.selectedSerialNumbers.length != _newItem.quantity) {
+                            _newItem.selectedSerialNumbers.length !=
+                                _newItem.quantity) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
@@ -2172,6 +2295,7 @@ class _AddItemPageState extends State<AddItemPage> {
     );
   }
 }
+
 class AdditionalChargesPage extends StatelessWidget {
   final TextEditingController invoiceDiscountController;
   final List<TextEditingController> additionalAmountControllers;

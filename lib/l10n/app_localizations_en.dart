@@ -72,7 +72,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get contactAdministrator => 'Contact administrator';
 
   @override
-  String get customerService => 'Customer Service';
+  String get customerService => 'Add New CSR';
 
   @override
   String get inventoryControl => 'Inventory Control';

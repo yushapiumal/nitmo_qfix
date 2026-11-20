@@ -229,7 +229,7 @@ abstract class AppLocalizations {
   /// Menu customerService
   ///
   /// In en, this message translates to:
-  /// **'Customer Service'**
+  /// **'Add New CSR'**
   String get customerService;
 
   /// Menu inventoryControl
