@@ -305,96 +305,76 @@
       <!-- ===================================================================== -->
       <div id="catalogTabContent" class="space-y-4 sm:space-y-6">
 
-        <!-- Informational Banner: Active Inventory Management -->
-        <div class="bg-gradient-to-r from-blue-50/90 via-indigo-50/50 to-blue-50/90 border border-blue-200/80 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
-          <div class="flex items-center gap-3">
-            <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0">
-              <i data-lucide="package-plus" class="w-5 h-5"></i>
-            </div>
+        <!-- Hidden elements for script state preservation -->
+        <span id="bannerTodayScansLabel" class="hidden" style="display:none !important"></span>
+        <span id="catalogStatusLabel" class="hidden" style="display:none !important"></span>
+        <span id="dbPathDisplay" class="hidden" style="display:none !important"></span>
+
+        <!-- KPI Stats Grid (Compact) -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+          <!-- Total Items -->
+          <div class="bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between" title="Total Items in DB">
             <div>
-              <div class="flex items-center gap-2">
-                <h3 class="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">Inventory Management System</h3>
-                <span class="text-[10px] font-semibold uppercase px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">Live</span>
+              <div class="flex items-baseline gap-1.5">
+                <span id="statTotalItems" class="text-lg sm:text-2xl font-bold text-slate-900">0</span>
+                <span class="text-[10px] text-slate-400">skus</span>
               </div>
-              <p class="text-xs text-slate-600 mt-0.5">View catalog, manage stock records, edit pricing, and add new inventory items with instant cloud sync.</p>
+              <div class="text-[10px] text-slate-500 font-medium truncate">
+                Total in database
+              </div>
+            </div>
+            <div class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <i data-lucide="layers" class="w-4 h-4"></i>
             </div>
           </div>
-          <div class="flex items-center gap-2 shrink-0 self-end sm:self-auto flex-wrap">
-            <button
-              onclick="switchMainTab('activity')"
-              class="text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-50 px-2.5 py-1.5 rounded-xl border border-blue-200 shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="View Daily Scan & Activity Log"
-            >
-              <i data-lucide="calendar-check-2" class="w-3.5 h-3.5 text-blue-600"></i>
-              <span id="bannerTodayScansLabel">Today: +0 Scanned</span>
-              <span class="text-blue-500 font-bold">→</span>
-            </button>
-            <div class="text-[11px] font-medium text-emerald-800 bg-white px-2.5 py-1.5 rounded-xl border border-emerald-200 shadow-2xs flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span id="catalogStatusLabel">Catalog Online</span>
-              <span id="catalogCountBadge" class="font-bold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-md hidden">0 in DB</span>
-              <span id="dbPathDisplay" class="hidden"></span>
-            </div>
-          </div>
-        </div>
 
-      <!-- KPI Stats Grid -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-        <!-- Total Items -->
-        <div class="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Items in DB</span>
-            <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-              <i data-lucide="layers" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <!-- Total Stock Quantity -->
+          <div class="bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between" title="Total Stock Quantity">
+            <div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="statTotalQty" class="text-lg sm:text-2xl font-bold text-slate-900">0</span>
+                <span class="text-[10px] text-slate-400">units</span>
+              </div>
+              <div class="text-[10px] text-emerald-700 font-medium truncate">
+                Current stock
+              </div>
+            </div>
+            <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <i data-lucide="archive" class="w-4 h-4"></i>
             </div>
           </div>
-          <div class="mt-2 flex items-baseline gap-1.5 sm:gap-2">
-            <span id="statTotalItems" class="text-xl sm:text-3xl font-extrabold text-slate-900">0</span>
-            <span class="text-[10px] sm:text-xs text-slate-400">skus in database</span>
-          </div>
-        </div>
 
-        <!-- Total Stock Quantity -->
-        <div class="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Stock</span>
-            <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-              <i data-lucide="archive" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <!-- Total Inventory Valuation -->
+          <div class="bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between" title="Total Inventory Valuation">
+            <div>
+              <div class="flex items-baseline gap-1">
+                <span id="statTotalValuation" class="text-base sm:text-xl font-bold text-slate-900 truncate">Rs. 0</span>
+              </div>
+              <div class="text-[10px] text-amber-700 font-medium truncate">
+                Inventory valuation
+              </div>
+            </div>
+            <div class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <i data-lucide="badge-dollar-sign" class="w-4 h-4"></i>
             </div>
           </div>
-          <div class="mt-2 flex items-baseline gap-1.5 sm:gap-2">
-            <span id="statTotalQty" class="text-xl sm:text-3xl font-extrabold text-slate-900">0</span>
-            <span class="text-[10px] sm:text-xs text-slate-400">units</span>
-          </div>
-        </div>
 
-        <!-- Total Inventory Valuation -->
-        <div class="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider">Stock Value</span>
-            <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
-              <i data-lucide="badge-dollar-sign" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <!-- Low / Out of Stock Alert -->
+          <div class="bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between" title="Low / Out of Stock Alerts">
+            <div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="statLowStock" class="text-lg sm:text-2xl font-bold text-red-600">0</span>
+                <span class="text-[10px] text-slate-400">alerts</span>
+              </div>
+              <div class="text-[10px] text-red-700 font-medium truncate">
+                Reorder (≤5)
+              </div>
+            </div>
+            <div class="w-8 h-8 rounded-lg bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+              <i data-lucide="alert-triangle" class="w-4 h-4"></i>
             </div>
           </div>
-          <div class="mt-2 flex items-baseline gap-1 sm:gap-2">
-            <span id="statTotalValuation" class="text-base sm:text-2xl font-extrabold text-slate-900 truncate">Rs. 0</span>
-          </div>
         </div>
-
-        <!-- Low / Out of Stock Alert -->
-        <div class="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider">Stock Alerts</span>
-            <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
-              <i data-lucide="alert-triangle" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
-            </div>
-          </div>
-          <div class="mt-2 flex items-baseline gap-1.5 sm:gap-2">
-            <span id="statLowStock" class="text-xl sm:text-3xl font-extrabold text-red-600">0</span>
-            <span class="text-[10px] sm:text-xs text-slate-400">reorder (≤5)</span>
-          </div>
-        </div>
-      </div>
 
       <!-- Controls & Filter Toolbar -->
       <div class="bg-white border border-slate-200/80 rounded-xl sm:rounded-2xl p-3 sm:p-4 shadow-xs space-y-3">
@@ -682,201 +662,72 @@
       <!-- ===================================================================== -->
       <div id="activityTabContent" class="hidden space-y-4 sm:space-y-6">
 
-        <!-- Informational Banner for Activity Log -->
-        <div class="bg-gradient-to-r from-emerald-50/90 via-teal-50/50 to-emerald-50/90 border border-emerald-200/80 rounded-2xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-600/20 shrink-0">
-              <i data-lucide="calendar-check-2" class="w-5 h-5"></i>
-            </div>
-            <div>
-              <div class="flex items-center gap-2">
-                <h3 class="text-xs sm:text-base font-bold text-slate-900 tracking-tight">Daily Item Scan & Activity Audit Log</h3>
-                <span class="text-[10px] font-semibold uppercase px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-md">Realtime</span>
-              </div>
-              <p class="text-xs text-slate-600 mt-0.5">Track items newly scanned & added by date, modifications, and removed or marked deleted items.</p>
-            </div>
-          </div>
-          <div class="flex items-center gap-2 shrink-0 self-end sm:self-auto flex-wrap">
-            <button
-              onclick="exportActivityToCsv()"
-              class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-xl text-xs border border-slate-200 shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
-            >
-              <i data-lucide="download" class="w-3.5 h-3.5 text-slate-500"></i>
-              <span>Export CSV</span>
-            </button>
-            <button
-              onclick="refreshData()"
-              class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition-all cursor-pointer"
-            >
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-              <span>Refresh Log</span>
-            </button>
-          </div>
-        </div>
 
-        <!-- Activity KPI Metrics Cards -->
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+
+        <!-- Activity KPI Metrics Cards (Compact) -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
           <!-- Newly Added / Scanned Items -->
-          <div class="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-            <div class="flex items-center justify-between">
-              <span class="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider">Items Scanned & Added</span>
-              <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                <i data-lucide="plus-circle" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <div class="bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+            <div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="activityStatAdded" class="text-lg sm:text-2xl font-bold text-emerald-600">0</span>
+                <span id="activityStatAddedSub" class="text-[10px] text-slate-400">added</span>
+              </div>
+              <div id="activityStatAddedTrend" class="text-[10px] text-emerald-700 font-medium truncate">
+                +0 added today
               </div>
             </div>
-            <div class="mt-2 flex items-baseline gap-1.5 sm:gap-2">
-              <span id="activityStatAdded" class="text-xl sm:text-3xl font-extrabold text-emerald-600">0</span>
-              <span id="activityStatAddedSub" class="text-[10px] sm:text-xs text-slate-400">items</span>
-            </div>
-            <div id="activityStatAddedTrend" class="text-[10px] text-emerald-700 font-medium mt-1 truncate">
-              +0 added today
+            <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <i data-lucide="plus-circle" class="w-4 h-4"></i>
             </div>
           </div>
 
           <!-- Modified / Updated Items -->
-          <div class="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-            <div class="flex items-center justify-between">
-              <span class="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider">Items Modified</span>
-              <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-                <i data-lucide="edit" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <div class="bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+            <div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="activityStatModified" class="text-lg sm:text-2xl font-bold text-blue-600">0</span>
+                <span class="text-[10px] text-slate-400">edits</span>
+              </div>
+              <div id="activityStatModifiedTrend" class="text-[10px] text-blue-700 font-medium truncate">
+                Stock, pricing, details
               </div>
             </div>
-            <div class="mt-2 flex items-baseline gap-1.5 sm:gap-2">
-              <span id="activityStatModified" class="text-xl sm:text-3xl font-extrabold text-blue-600">0</span>
-              <span class="text-[10px] sm:text-xs text-slate-400">edits</span>
-            </div>
-            <div id="activityStatModifiedTrend" class="text-[10px] text-blue-700 font-medium mt-1 truncate">
-              Stock, pricing, details
+            <div class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <i data-lucide="edit" class="w-4 h-4"></i>
             </div>
           </div>
 
           <!-- Removed or Marked as Deleted -->
-          <div class="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-            <div class="flex items-center justify-between">
-              <span class="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider">Removed / Deleted</span>
-              <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
-                <i data-lucide="trash-2" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <div class="bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+            <div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="activityStatDeleted" class="text-lg sm:text-2xl font-bold text-red-600">0</span>
+                <span class="text-[10px] text-slate-400">removed</span>
+              </div>
+              <div id="activityStatDeletedTrend" class="text-[10px] text-red-700 font-medium truncate">
+                Audit logged records
               </div>
             </div>
-            <div class="mt-2 flex items-baseline gap-1.5 sm:gap-2">
-              <span id="activityStatDeleted" class="text-xl sm:text-3xl font-extrabold text-red-600">0</span>
-              <span class="text-[10px] sm:text-xs text-slate-400">removed</span>
-            </div>
-            <div id="activityStatDeletedTrend" class="text-[10px] text-red-700 font-medium mt-1 truncate">
-              Audit logged records
+            <div class="w-8 h-8 rounded-lg bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
             </div>
           </div>
 
           <!-- Active Days Recorded -->
-          <div class="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-            <div class="flex items-center justify-between">
-              <span class="text-[11px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Activity Days</span>
-              <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
-                <i data-lucide="calendar" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <div class="bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+            <div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="activityStatDays" class="text-lg sm:text-2xl font-bold text-purple-600">0</span>
+                <span class="text-[10px] text-slate-400">days</span>
+              </div>
+              <div id="activityStatDaysRange" class="text-[10px] text-purple-700 font-medium truncate">
+                Since Nov 3, 2026
               </div>
             </div>
-            <div class="mt-2 flex items-baseline gap-1.5 sm:gap-2">
-              <span id="activityStatDays" class="text-xl sm:text-3xl font-extrabold text-purple-600">0</span>
-              <span class="text-[10px] sm:text-xs text-slate-400">days recorded</span>
+            <div class="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
+              <i data-lucide="calendar" class="w-4 h-4"></i>
             </div>
-            <div id="activityStatDaysRange" class="text-[10px] text-purple-700 font-medium mt-1 truncate">
-              Since Nov 3, 2026
-            </div>
-          </div>
-        </div>
-
-        <!-- Filter & Control Toolbar for Activity Log -->
-        <div class="bg-white border border-slate-200/80 rounded-xl sm:rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3">
-          <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-            
-            <!-- Quick Date Range Pills -->
-            <div class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
-              <span class="text-xs font-semibold text-slate-500 mr-1 shrink-0 flex items-center gap-1">
-                <i data-lucide="filter" class="w-3.5 h-3.5"></i>
-                <span>Period:</span>
-              </span>
-              <button
-                id="rangeBtnAll"
-                onclick="setActivityRange('ALL')"
-                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 bg-blue-600 text-white shadow-xs cursor-pointer"
-              >
-                All Dates
-              </button>
-              <button
-                id="rangeBtnToday"
-                onclick="setActivityRange('TODAY')"
-                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-              >
-                Today
-              </button>
-              <button
-                id="rangeBtnYesterday"
-                onclick="setActivityRange('YESTERDAY')"
-                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-              >
-                Yesterday
-              </button>
-              <button
-                id="rangeBtn7Days"
-                onclick="setActivityRange('7DAYS')"
-                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-              >
-                Last 7 Days
-              </button>
-              <button
-                id="rangeBtn30Days"
-                onclick="setActivityRange('30DAYS')"
-                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-              >
-                Last 30 Days
-              </button>
-            </div>
-
-            <!-- Custom Date Picker & Action Filter Dropdown -->
-            <div class="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-              <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-600">
-                <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-400"></i>
-                <label for="activityCustomDatePicker" class="text-[11px] font-semibold text-slate-500">Pick Date:</label>
-                <input
-                  type="date"
-                  id="activityCustomDatePicker"
-                  onchange="handleActivityDatePick(this.value)"
-                  class="bg-transparent font-medium text-slate-800 focus:outline-none cursor-pointer text-xs"
-                />
-              </div>
-
-              <select
-                id="activityActionFilter"
-                onchange="handleActivityActionFilter(this.value)"
-                class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
-              >
-                <option value="ALL">All Actions (Added, Modified, Deleted)</option>
-                <option value="ADDED">Newly Added / Scanned Only</option>
-                <option value="MODIFIED">Modified / Updated Only</option>
-                <option value="DELETED">Removed / Deleted Only</option>
-              </select>
-            </div>
-          </div>
-
-          <!-- Search in Activity Log -->
-          <div class="relative">
-            <span class="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-slate-400">
-              <i data-lucide="search" class="w-4 h-4"></i>
-            </span>
-            <input
-              type="text"
-              id="activitySearchInput"
-              placeholder="Search daily activity log by SKU, item name, category, or user..."
-              oninput="handleActivitySearch(this.value)"
-              class="w-full pl-10 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-colors"
-            />
-            <button
-              id="clearActivitySearchBtn"
-              onclick="clearActivitySearch()"
-              class="hidden absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600 cursor-pointer"
-            >
-              <i data-lucide="x" class="w-4 h-4"></i>
-            </button>
           </div>
         </div>
 
@@ -889,11 +740,74 @@
               </div>
               <div>
                 <h4 class="text-sm font-bold text-slate-900 leading-tight">Daily Scan & Activity Summary</h4>
-                <p class="text-xs text-slate-500">Summary counts of newly added, modified, and removed items by date</p>
               </div>
             </div>
-            <div class="text-xs text-slate-500">
-              Showing <span id="dailyBreakdownCount" class="font-bold text-slate-800">0</span> active dates
+            <div class="flex items-center gap-2">
+              <span id="dailyBreakdownCount" class="hidden">0</span>
+              <button
+                type="button"
+                id="toggleActivityFilterBtn"
+                onclick="toggleActivityFilterPanel()"
+                class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-600 hover:text-blue-600 font-semibold rounded-xl text-xs border border-slate-200 shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
+                title="Toggle Filters"
+              >
+                <i data-lucide="filter" class="w-3.5 h-3.5 text-slate-500"></i>
+                <span class="hidden sm:inline">Filter</span>
+              </button>
+              <button
+                onclick="exportActivityToCsv()"
+                class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 font-semibold rounded-xl text-xs border border-slate-200 shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
+                title="Export Activity Summary & Log to CSV"
+              >
+                <i data-lucide="download" class="w-3.5 h-3.5 text-slate-500"></i>
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Collapsible Filter Panel (Toggled by Filter button) -->
+          <div id="activityFilterSection" class="hidden bg-slate-50/90 border-b border-slate-200 px-4 py-3 transition-all">
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <!-- Pick Date -->
+                <div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-600 shadow-2xs">
+                  <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-400"></i>
+                  <label for="activityCustomDatePicker" class="text-[11px] font-semibold text-slate-500">Pick Date:</label>
+                  <input
+                    type="date"
+                    id="activityCustomDatePicker"
+                    onchange="handleActivityDatePick(this.value)"
+                    class="bg-transparent font-medium text-slate-800 focus:outline-none cursor-pointer text-xs"
+                  />
+                </div>
+
+                <!-- Action Filter Dropdown -->
+                <div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1 text-xs text-slate-600 shadow-2xs">
+                  <i data-lucide="filter" class="w-3.5 h-3.5 text-slate-400"></i>
+                  <label for="activityActionFilter" class="text-[11px] font-semibold text-slate-500">Action:</label>
+                  <select
+                    id="activityActionFilter"
+                    onchange="handleActivityActionFilter(this.value)"
+                    class="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer py-0.5"
+                  >
+                    <option value="ALL">All Actions</option>
+                    <option value="ADDED">Newly Added / Scanned Only</option>
+                    <option value="MODIFIED">Modified / Updated Only</option>
+                    <option value="DELETED">Removed / Deleted Only</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Reset Button -->
+              <button
+                type="button"
+                onclick="resetAllActivityFilters()"
+                class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-xs font-semibold rounded-xl border border-slate-200 shadow-2xs flex items-center gap-1 transition-colors cursor-pointer"
+                title="Reset date & action filter"
+              >
+                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5 text-slate-400"></i>
+                <span>Reset</span>
+              </button>
             </div>
           </div>
 
@@ -901,14 +815,14 @@
             <table class="w-full text-left border-collapse text-xs">
               <thead>
                 <tr class="border-b border-slate-200 bg-slate-100/60 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
-                  <th class="py-3 px-4 sm:px-6">Date</th>
-                  <th class="py-3 px-4 text-center">Newly Added / Scanned</th>
-                  <th class="py-3 px-4 text-center">Modified / Updated</th>
-                  <th class="py-3 px-4 text-center">Removed / Deleted</th>
-                  <th class="py-3 px-4 text-center">Total Changes<span class="block text-[9px] text-slate-400 font-normal normal-case">Added + Mod + Del</span></th>
-                  <th class="py-3 px-4 hidden md:table-cell">Top Categories</th>
-                  <th class="py-3 px-4 hidden sm:table-cell">Recorded By</th>
-                  <th class="py-3 px-4 text-right">Action</th>
+                  <th class="py-3 px-4 sm:px-6">DATE</th>
+                  <th class="py-3 px-4 text-center">NEWLY ADDED</th>
+                  <th class="py-3 px-4 text-center">UPDATED</th>
+                  <th class="py-3 px-4 text-center">REMOVED</th>
+                  <th class="py-3 px-4 text-center">TOTAL CHANGERS</th>
+                  <th class="py-3 px-4 hidden md:table-cell">TOP CATEGORIES</th>
+                  <th class="py-3 px-4 hidden sm:table-cell">RECORDED BY</th>
+                  <th class="py-3 px-4 text-right">ACTION</th>
                 </tr>
               </thead>
               <tbody id="dailyBreakdownTableBody" class="divide-y divide-slate-100">
@@ -918,90 +832,6 @@
                 <!-- Summary totals -->
               </tfoot>
             </table>
-          </div>
-        </div>
-
-        <!-- Section 2: Detailed Item Activity Log Table -->
-        <div class="bg-white border border-slate-200/80 rounded-xl sm:rounded-2xl shadow-xs overflow-hidden">
-          <div class="px-4 py-3.5 sm:px-6 sm:py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
-            <div class="flex items-center gap-2.5">
-              <div class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                <i data-lucide="list" class="w-4 h-4"></i>
-              </div>
-              <div>
-                <h4 class="text-sm font-bold text-slate-900 leading-tight">Detailed Item Activity Feed</h4>
-                <p id="detailedFeedSubtitle" class="text-xs text-slate-500">Showing all item events</p>
-              </div>
-            </div>
-            
-            <div class="flex items-center gap-3">
-              <span id="detailedFeedCountBadge" class="text-xs font-semibold px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg">
-                0 events
-              </span>
-              <button
-                id="resetDateFilterBtn"
-                onclick="setActivityRange('ALL')"
-                class="hidden text-xs text-blue-600 hover:text-blue-800 font-semibold flex items-center gap-1 cursor-pointer"
-              >
-                <i data-lucide="x" class="w-3.5 h-3.5"></i>
-                <span>Clear Date Filter</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Detailed Items Table -->
-          <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr class="border-b border-slate-200 bg-slate-100/60 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
-                  <th class="py-3 px-4 sm:px-6">Time & Date</th>
-                  <th class="py-3 px-4">Action</th>
-                  <th class="py-3 px-4">Item Details</th>
-                  <th class="py-3 px-4 hidden md:table-cell">Category / Model</th>
-                  <th class="py-3 px-4 text-center">Qty / Stock</th>
-                  <th class="py-3 px-4 text-right">Price</th>
-                  <th class="py-3 px-4 hidden sm:table-cell">Recorded By</th>
-                  <th class="py-3 px-4 text-right">View</th>
-                </tr>
-              </thead>
-              <tbody id="detailedActivityTableBody" class="divide-y divide-slate-100">
-                <!-- Injected via JavaScript -->
-              </tbody>
-            </table>
-          </div>
-
-          <!-- Empty State in Detailed Log -->
-          <div id="activityEmptyState" class="hidden py-12 text-center text-slate-400">
-            <i data-lucide="inbox" class="w-10 h-10 mx-auto text-slate-300 mb-2"></i>
-            <p class="text-sm font-medium text-slate-600">No activity events found for this filter</p>
-            <p class="text-xs text-slate-400 mt-1">Try selecting a different date or clearing your search filter</p>
-          </div>
-
-          <!-- Activity Pagination Footer -->
-          <div id="activityPagination" class="px-4 py-3 sm:px-6 sm:py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-            <div class="text-slate-500">
-              Showing <span id="activityPagStart" class="font-bold text-slate-800">0</span> to <span id="activityPagEnd" class="font-bold text-slate-800">0</span> of <span id="activityPagTotal" class="font-bold text-slate-800">0</span> events
-            </div>
-            
-            <div class="flex items-center gap-2">
-              <button
-                id="activityPrevBtn"
-                onclick="changeActivityPage(-1)"
-                class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                Previous
-              </button>
-              <span class="text-slate-600 font-semibold px-2">
-                Page <span id="activityCurrentPage">1</span> of <span id="activityTotalPages">1</span>
-              </span>
-              <button
-                id="activityNextBtn"
-                onclick="changeActivityPage(1)"
-                class="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                Next
-              </button>
-            </div>
           </div>
         </div>
 
@@ -1015,6 +845,67 @@
         Wijaya Holding Inventory System &bull; Cloud Inventory Management &bull; Authenticated Admin Portal
       </div>
     </footer>
+  </div>
+
+
+  <!-- ========================================================================= -->
+  <!-- 2B. DATE ITEMS POPUP MODAL (View Items by Date) -->
+  <!-- ========================================================================= -->
+  <div id="dateItemsModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/40 backdrop-blur-xs transition-opacity" onclick="if(event.target === this) closeDateItemsModal()">
+    <div class="w-full max-w-4xl max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+      <!-- Modal Header -->
+      <div class="px-4 py-3.5 sm:px-6 sm:py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0">
+            <i data-lucide="calendar" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 id="dateItemsModalTitle" class="text-base font-bold text-slate-900 leading-tight">Activity Items</h2>
+            <p id="dateItemsModalSubtitle" class="text-xs text-slate-500">Items recorded on this date</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick="closeDateItemsModal()"
+          class="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+        >
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Modal Body (Scrollable Table) -->
+      <div class="flex-1 overflow-y-auto">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead class="sticky top-0 bg-slate-100/95 backdrop-blur-xs text-slate-600 font-semibold uppercase tracking-wider text-[11px] border-b border-slate-200">
+            <tr>
+              <th class="py-2.5 px-4">Time</th>
+              <th class="py-2.5 px-3">Action</th>
+              <th class="py-2.5 px-4">Item Details</th>
+              <th class="py-2.5 px-3 hidden md:table-cell">Category / Model</th>
+              <th class="py-2.5 px-3 text-center">Qty</th>
+              <th class="py-2.5 px-3 text-right">Price</th>
+              <th class="py-2.5 px-3 hidden sm:table-cell">User</th>
+              <th class="py-2.5 px-3 text-right">View</th>
+            </tr>
+          </thead>
+          <tbody id="dateItemsModalTableBody" class="divide-y divide-slate-100">
+            <!-- Injected via JavaScript -->
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-4 py-3 sm:px-6 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
+        <span id="dateItemsModalCount" class="font-medium text-slate-700">0 events</span>
+        <button
+          type="button"
+          onclick="closeDateItemsModal()"
+          class="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors cursor-pointer border border-slate-200"
+        >
+          Close
+        </button>
+      </div>
+    </div>
   </div>
 
 
@@ -4299,6 +4190,36 @@
       setActivityRange(val);
     }
 
+    function toggleActivityFilterPanel() {
+      const panel = document.getElementById('activityFilterSection');
+      const btn = document.getElementById('toggleActivityFilterBtn');
+      if (!panel) return;
+      const isHidden = panel.classList.contains('hidden');
+      if (isHidden) {
+        panel.classList.remove('hidden');
+        if (btn) {
+          btn.classList.add('bg-blue-50', 'text-blue-700', 'border-blue-300', 'shadow-sm');
+          btn.classList.remove('bg-white', 'text-slate-600');
+        }
+      } else {
+        panel.classList.add('hidden');
+        if (btn) {
+          btn.classList.remove('bg-blue-50', 'text-blue-700', 'border-blue-300', 'shadow-sm');
+          btn.classList.add('bg-white', 'text-slate-600');
+        }
+      }
+      lucide.createIcons();
+    }
+
+    function resetAllActivityFilters() {
+      const datePicker = document.getElementById('activityCustomDatePicker');
+      if (datePicker) datePicker.value = '';
+      const actionFilter = document.getElementById('activityActionFilter');
+      if (actionFilter) actionFilter.value = 'ALL';
+      selectedActivityAction = 'ALL';
+      setActivityRange('ALL');
+    }
+
     function filterActivityToDate(dateStr) {
       setActivityRange(dateStr);
       // Smooth scroll down to detailed table
@@ -4341,9 +4262,93 @@
     function renderActivityView() {
       renderActivityKpis();
       renderDailyBreakdownTable();
-      renderActivityDetailedTable();
-      renderActivityPagination();
       lucide.createIcons();
+    }
+
+    function openDateItemsModal(dateKey) {
+      const modal = document.getElementById('dateItemsModal');
+      const titleEl = document.getElementById('dateItemsModalTitle');
+      const subEl = document.getElementById('dateItemsModalSubtitle');
+      const tbody = document.getElementById('dateItemsModalTableBody');
+      const countEl = document.getElementById('dateItemsModalCount');
+      if (!modal || !tbody) return;
+
+      const group = dailyActivityGroups.find(g => g.dateKey === dateKey);
+      const displayDate = group ? group.displayDate : dateKey;
+
+      if (titleEl) titleEl.textContent = `Activity Items — ${displayDate}`;
+
+      const events = computedActivityEvents.filter(ev => ev.dateKey === dateKey);
+      if (subEl) subEl.textContent = `${events.length} item event${events.length === 1 ? '' : 's'} recorded on this date`;
+      if (countEl) countEl.textContent = `${events.length} event${events.length === 1 ? '' : 's'}`;
+
+      if (events.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400 font-medium">No item activity found for this date</td></tr>`;
+      } else {
+        let html = '';
+        events.forEach(ev => {
+          let actionBadge = '';
+          if (ev.action === 'ADDED') {
+            actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Added</span>';
+          } else if (ev.action === 'MODIFIED') {
+            actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Updated</span>';
+          } else if (ev.action === 'DELETED') {
+            actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-200">Removed</span>';
+          }
+
+          const priceFormatted = (typeof ev.price === 'number' && !isNaN(ev.price)) 
+            ? 'Rs. ' + ev.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : '-';
+
+          html += `
+            <tr class="hover:bg-slate-50 transition-colors">
+              <td class="py-2.5 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                ${escapeHtml(ev.timeStr || '--:--')}
+              </td>
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                ${actionBadge}
+              </td>
+              <td class="py-2.5 px-4">
+                <div class="font-bold text-slate-900">${escapeHtml(ev.itemName || 'Unnamed Item')}</div>
+                <div class="text-[10px] font-mono text-slate-500">SKU: ${escapeHtml(ev.sku || '-')}</div>
+              </td>
+              <td class="py-2.5 px-3 hidden md:table-cell text-slate-600">
+                <div>${escapeHtml(ev.category || '-')}</div>
+                <div class="text-[10px] text-slate-400">${escapeHtml(ev.model || '-')}</div>
+              </td>
+              <td class="py-2.5 px-3 text-center font-bold text-slate-800">
+                ${ev.quantity ?? '-'}
+              </td>
+              <td class="py-2.5 px-3 text-right font-semibold text-slate-900 whitespace-nowrap">
+                ${priceFormatted}
+              </td>
+              <td class="py-2.5 px-3 hidden sm:table-cell text-slate-600 whitespace-nowrap">
+                ${escapeHtml(ev.user || 'Admin')}
+              </td>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                <button
+                  onclick="openDetailDrawer('${ev.itemKey}')"
+                  class="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                  title="View Item Details"
+                >
+                  <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                </button>
+              </td>
+            </tr>
+          `;
+        });
+        tbody.innerHTML = html;
+      }
+
+      modal.classList.remove('hidden');
+      document.body.classList.add('overflow-hidden');
+      lucide.createIcons();
+    }
+
+    function closeDateItemsModal() {
+      const modal = document.getElementById('dateItemsModal');
+      if (modal) modal.classList.add('hidden');
+      document.body.classList.remove('overflow-hidden');
     }
 
     function renderActivityKpis() {
@@ -4365,7 +4370,10 @@
       if (elAdded) elAdded.textContent = added.toLocaleString();
       if (elMod) elMod.textContent = modified.toLocaleString();
       if (elDel) elDel.textContent = deleted.toLocaleString();
-      if (elDays) elDays.textContent = dailyActivityGroups.length.toLocaleString();
+      const activeDaysCount = selectedActivityRange !== 'ALL'
+        ? (filteredActivityEvents.length > 0 ? 1 : 0)
+        : dailyActivityGroups.length;
+      if (elDays) elDays.textContent = activeDaysCount.toLocaleString();
 
       const todayKey = toDateKey(new Date());
       const todayGroup = dailyActivityGroups.find(g => g.dateKey === todayKey);
@@ -4382,21 +4390,29 @@
       const countEl = document.getElementById('dailyBreakdownCount');
       if (!tbody) return;
 
-      if (dailyActivityGroups.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">No activity dates recorded yet</td></tr>`;
+      // Filter to only the picked date if a date is selected
+      const displayedGroups = selectedActivityRange !== 'ALL'
+        ? dailyActivityGroups.filter(grp => grp.dateKey === selectedActivityRange)
+        : dailyActivityGroups;
+
+      if (displayedGroups.length === 0) {
+        const dateMsg = selectedActivityRange !== 'ALL'
+          ? `No activity recorded for ${escapeHtml(selectedActivityRange)}`
+          : 'No activity dates recorded yet';
+        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400 font-medium">${dateMsg}</td></tr>`;
         if (tfoot) tfoot.innerHTML = '';
         if (countEl) countEl.textContent = '0';
         return;
       }
 
-      if (countEl) countEl.textContent = dailyActivityGroups.length.toString();
+      if (countEl) countEl.textContent = displayedGroups.length.toString();
 
       let totalAdded = 0;
       let totalModified = 0;
       let totalDeleted = 0;
 
       let html = '';
-      dailyActivityGroups.forEach((grp) => {
+      displayedGroups.forEach((grp) => {
         totalAdded += grp.addedCount;
         totalModified += grp.modifiedCount;
         totalDeleted += grp.deletedCount;
@@ -4452,9 +4468,9 @@
             </td>
             <td class="py-3 px-4 text-right">
               <button
-                onclick="filterActivityToDate('${grp.dateKey}')"
+                onclick="openDateItemsModal('${grp.dateKey}')"
                 class="px-2.5 py-1 text-xs font-semibold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors cursor-pointer"
-                title="Filter detailed log to this date"
+                title="View items activity popup"
               >
                 View Items →
               </button>
@@ -4467,16 +4483,19 @@
 
       if (tfoot) {
         const totalChangesAll = totalAdded + totalModified + totalDeleted;
+        const footerLabel = selectedActivityRange !== 'ALL'
+          ? `Total for Selected Date`
+          : `Total Across ${dailyActivityGroups.length} Dates`;
         tfoot.innerHTML = `
           <tr>
-            <td class="py-3 px-4 sm:px-6">Total Across ${dailyActivityGroups.length} Dates</td>
+            <td class="py-3 px-4 sm:px-6">${footerLabel}</td>
             <td class="py-3 px-4 text-center text-emerald-700">+${totalAdded.toLocaleString()}</td>
             <td class="py-3 px-4 text-center text-blue-700">${totalModified.toLocaleString()}</td>
             <td class="py-3 px-4 text-center text-red-700">${totalDeleted.toLocaleString()}</td>
             <td class="py-3 px-4 text-center font-extrabold text-slate-900">${totalChangesAll.toLocaleString()}</td>
             <td class="py-3 px-4 hidden md:table-cell">-</td>
             <td class="py-3 px-4 hidden sm:table-cell">-</td>
-            <td class="py-3 px-4 text-right text-slate-400">All Dates</td>
+            <td class="py-3 px-4 text-right text-slate-400">${selectedActivityRange !== 'ALL' ? '1 Date' : 'All Dates'}</td>
           </tr>
         `;
       }
