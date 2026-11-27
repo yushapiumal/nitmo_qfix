@@ -10,8 +10,7 @@ import 'package:qfix_nitmo_new/widgets/widgets.dart';
 
 
 class TabletParts extends StatefulWidget {
-  const TabletParts({Key? key, required this.taskData, this.markUpdateTask})
-      : super(key: key);
+  const TabletParts({super.key, required this.taskData, this.markUpdateTask});
   final taskData;
   final markUpdateTask;
   @override
@@ -27,7 +26,6 @@ class _TabletPartsState extends State<TabletParts>
   String coverageDropdownValue = 'Please select product';
   bool itemSelected = false;
   TextEditingController newPartsListController = TextEditingController();
-  bool _textValidate = false;
 
   bool btnDisable = false;
   APIService apiService = APIService();
@@ -116,7 +114,6 @@ class _TabletPartsState extends State<TabletParts>
                   setState(() {
                     coverageDropdownValue = value.toString();
                     itemSelected = true;
-                    _textValidate = false;
                   });
                 },
                 isExpanded: true,
@@ -335,7 +332,7 @@ class _TabletPartsState extends State<TabletParts>
                                 color: Colors.green[100],
                                 borderRadius: BorderRadius.circular(10),
                               ),
-                              child: Icon(
+                              child: const Icon(
                                 Icons.check,
                                 color: Colors.green,
                                 size: 20,
@@ -368,9 +365,9 @@ class _TabletPartsState extends State<TabletParts>
                         height: MediaQuery.of(context).size.height / 4,
                         child: SingleChildScrollView(
                           child: Table(columnWidths: const {
-                            0: const FlexColumnWidth(0.8),
-                            1: const FlexColumnWidth(0.7),
-                            2: const FlexColumnWidth(0.2),
+                            0: FlexColumnWidth(0.8),
+                            1: FlexColumnWidth(0.7),
+                            2: FlexColumnWidth(0.2),
                           }, children: [
                             const TableRow(
                               children: [
@@ -613,12 +610,12 @@ class _TabletPartsState extends State<TabletParts>
               itemSelected ? showInputField() : const SizedBox(),
               btnDisable
                   ? Container(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
                         child: Center(
                           child: CircularProgressIndicator(
                             valueColor:
-                                const AlwaysStoppedAnimation<Color>(Colors.blue),
+                                AlwaysStoppedAnimation<Color>(Colors.blue),
                           ),
                         ),
                       ),

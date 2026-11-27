@@ -56,25 +56,16 @@ class Kit extends Item {
   final Map<String, Item> kitItems;
 
   Kit({
-    required String id,
-    required String itemName,
-    required String itemModel,
-    required String itemDescription,
-    required String itemTag,
-    required int itemQuantity,
-    required double itemRetailPrice,
-    required Map<String, dynamic> itemsPeriodPrice,
+    required super.id,
+    required super.itemName,
+    required super.itemModel,
+    required super.itemDescription,
+    required super.itemTag,
+    required super.itemQuantity,
+    required super.itemRetailPrice,
+    required super.itemsPeriodPrice,
     required this.kitItems,
-  }) : super(
-          id: id,
-          itemName: itemName,
-          itemModel: itemModel,
-          itemDescription: itemDescription,
-          itemTag: itemTag,
-          itemQuantity: itemQuantity,
-          itemRetailPrice: itemRetailPrice,
-          itemsPeriodPrice: itemsPeriodPrice,
-        );
+  });
 
   factory Kit.fromJson(Map<String, dynamic> json) {
     final kitItemsJson = json['kitItems'] as Map<String, dynamic>? ?? {};
@@ -154,7 +145,7 @@ class SelectedItem {
       quantity: quantity,
       serialNumbers: List.from(serialNumbers),
       selectedSerialNumbers: List.from(selectedSerialNumbers),
-      subItems: subItems != null ? subItems!.map((subItem) => subItem.copy()).toList() : null,
+      subItems: subItems?.map((subItem) => subItem.copy()).toList(),
     )..quantityController.text = quantityController.text;
     return newItem;
   }

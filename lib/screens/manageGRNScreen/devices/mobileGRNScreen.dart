@@ -1,27 +1,19 @@
-import 'dart:convert';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 //import 'package:qfix_nitmo_new/helper/QRScanner.dart';
-import 'package:qfix_nitmo_new/helper/StringsRes.dart';
 import 'package:qfix_nitmo_new/helper/vibration_helper.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/screens/manageGRNScreen/grnScanner/grnScanner.dart';
 import 'package:qfix_nitmo_new/screens/manageStoreScreen/checkStoreScreen.dart';
-import 'package:qfix_nitmo_new/widgets/widgets.dart';
 
 
 class MobileGRNScreen extends StatefulWidget {
-  const MobileGRNScreen({Key? key}) : super(key: key);
+  const MobileGRNScreen({super.key});
 
   @override
   State<MobileGRNScreen> createState() => _MobileGRNScreenState();
@@ -42,12 +34,10 @@ class _MobileGRNScreenState extends State<MobileGRNScreen>
   List<TaskModelG> ginList = [];
   List<TaskModelG> grnList = [];
   final APIService apiService = APIService();
-  late Future<Map<String, List<TaskModelG>>> _notesFuture;
   TaskModelG? _selectedTask;
   late Future<List<TaskModelG>> futureTasks;
   String? _currentItemName;
   final Map<int, String> _selectedAmounts = {}; // Store selected amounts
-  final Map<int, double> _enteredAmounts = {};
   bool saveBtnDisable = false;
   bool _isConfirmed = false;
 

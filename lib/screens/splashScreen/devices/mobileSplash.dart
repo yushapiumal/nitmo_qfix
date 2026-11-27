@@ -9,7 +9,7 @@ import 'package:qfix_nitmo_new/screens/homeScreen/homeScreen.dart';
 import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
 
 class MobileSplash extends StatefulWidget {
-  const MobileSplash({Key? key}) : super(key: key);
+  const MobileSplash({super.key});
 
   @override
   State<MobileSplash> createState() => _MobileSplashState();

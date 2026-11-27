@@ -10,11 +10,11 @@ class AddNewItemScreen extends StatelessWidget {
   final bool isClone;
 
   const AddNewItemScreen({
-    Key? key,
+    super.key,
     this.itemToEdit,
     this.editKey,
     this.isClone = false,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {

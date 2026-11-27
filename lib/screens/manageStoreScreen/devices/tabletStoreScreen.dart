@@ -1,7 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/Constant/SmartKitColor.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
@@ -13,7 +10,7 @@ import 'package:qfix_nitmo_new/screens/manageGINScreen/manageGINScreen.dart';
 import 'package:qfix_nitmo_new/screens/manageGRNScreen/manageGRNScreen.dart';
 
 class TabletStoreScreen extends StatefulWidget {
-  const TabletStoreScreen({Key? key}) : super(key: key);
+  const TabletStoreScreen({super.key});
 
   @override
   State<TabletStoreScreen> createState() => _TabletStoreScreenState();

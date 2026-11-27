@@ -122,8 +122,6 @@ textField(controller, labelText, hintText, keyboardType, inputFormatters,
 }
 
 dropDown(optionList, hintText, selectedValue) {
-  bool itemSelected = true;
-
   return ResponsiveLayout(
     mobileBody: DropdownButtonHideUnderline(
       child: DropdownButton(

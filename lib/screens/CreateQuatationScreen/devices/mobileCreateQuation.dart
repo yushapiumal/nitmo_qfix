@@ -1,20 +1,16 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/itemModel.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:http/http.dart' as http;
 import 'package:barcode_scan2/barcode_scan2.dart';
 
 class MobileCreateDocumentScreen extends StatefulWidget {
   final String documentType;
   static const routeName = '/MobileCreateDocumentScreen';
 
-  const MobileCreateDocumentScreen({Key? key, required this.documentType})
-      : super(key: key);
+  const MobileCreateDocumentScreen({super.key, required this.documentType});
 
   @override
   _MobileCreateDocumentScreenState createState() =>
@@ -992,14 +988,8 @@ double _calculateTotalPrice() {
         final customerName = _customerNameController.text.isNotEmpty
             ? _customerNameController.text
             : 'Unknown Customer';
-        final description = _descriptionController.text.isNotEmpty
-            ? _descriptionController.text
-            : 'No Description';
         final discount =
             double.tryParse(_invoiceDiscountController.text) ?? 0.0;
-        final additionalTotal =
-            _additionalAmounts.fold<double>(0, (sum, amount) => sum + amount);
-        final totalAmount = _calculateTotalPrice();
         final additionalCharges = List<Map<String, dynamic>>.generate(
           _additionalAmounts.length,
           (index) => {
@@ -1143,7 +1133,7 @@ class DocumentSettingsPage extends StatelessWidget {
   final Function(String?) onPriceTypeChanged;
 
   const DocumentSettingsPage({
-    Key? key,
+    super.key,
     required this.selectedOwner,
     required this.ownerTypes,
     required this.selectedGroup,
@@ -1157,7 +1147,7 @@ class DocumentSettingsPage extends StatelessWidget {
     required this.onGroupChanged,
     required this.onSalesPersonChanged,
     required this.onPriceTypeChanged,
-  }) : super(key: key);
+  });
 
   Widget _buildDropdown(BuildContext context, String label, String? value,
       List<String> items, Function(String?) onChanged) {
@@ -1260,10 +1250,10 @@ class CustomerInfoPage extends StatelessWidget {
   final TextEditingController descriptionController;
 
   const CustomerInfoPage({
-    Key? key,
+    super.key,
     required this.customerNameController,
     required this.descriptionController,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1341,7 +1331,7 @@ class ItemsKitsPage extends StatefulWidget {
       fetchSerialNumbers;
 
   const ItemsKitsPage({
-    Key? key,
+    super.key,
     required this.selectedItems,
     required this.availableItems,
     required this.availableKits,
@@ -1354,7 +1344,7 @@ class ItemsKitsPage extends StatefulWidget {
     required this.onRemoveItemRow,
     required this.onSerialNumberTap,
     required this.fetchSerialNumbers,
-  }) : super(key: key);
+  });
 
   @override
   State<ItemsKitsPage> createState() => _ItemsKitsPageState();
@@ -1631,7 +1621,7 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
                                             else
                                               InkWell(
                                                 onTap: widget.documentType.toLowerCase() == 'invoice' &&
-                                                        subItem!.item!.itemModel.isNotEmpty &&
+                                                        subItem.item!.itemModel.isNotEmpty &&
                                                         subItem.item!.itemModel != 'N/A'
                                                     ? () async {
                                                         if (subItem.serialNumbers.isEmpty) {
@@ -1669,7 +1659,7 @@ class _ItemsKitsPageState extends State<ItemsKitsPage> {
                                             if (hasSubItem) ...[
                                               const SizedBox(height: 4),
                                               Text(
-                                                'Quantity: ${subItem!.quantity}',
+                                                'Quantity: ${subItem.quantity}',
                                                 style: const TextStyle(fontSize: 12),
                                               ),
                                               const SizedBox(height: 4),
@@ -1922,7 +1912,7 @@ class AddItemPage extends StatefulWidget {
   final String? initialItemModel;
 
   const AddItemPage({
-    Key? key,
+    super.key,
     required this.availableItems,
     required this.selectedGroup,
     required this.selectedPriceType,
@@ -1933,7 +1923,7 @@ class AddItemPage extends StatefulWidget {
     this.selectedItem,
     this.initialItemName,
     this.initialItemModel,
-  }) : super(key: key);
+  });
 
   @override
   _AddItemPageState createState() => _AddItemPageState();
@@ -2308,7 +2298,7 @@ class AdditionalChargesPage extends StatelessWidget {
   final Function(int, String) onAmountChanged;
 
   const AdditionalChargesPage({
-    Key? key,
+    super.key,
     required this.invoiceDiscountController,
     required this.additionalAmountControllers,
     required this.additionalDescriptionControllers,
@@ -2318,7 +2308,7 @@ class AdditionalChargesPage extends StatelessWidget {
     required this.onRemoveAdditionalAmount,
     required this.onDescriptionChanged,
     required this.onAmountChanged,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -2456,13 +2446,13 @@ class SummaryPage extends StatelessWidget {
   final double Function() calculateTotalPrice;
 
   const SummaryPage({
-    Key? key,
+    super.key,
     required this.selectedItems,
     required this.selectedPriceType,
     required this.additionalAmounts,
     required this.invoiceDiscountController,
     required this.calculateTotalPrice,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -2494,14 +2484,17 @@ class SummaryPage extends StatelessWidget {
                     'Rs${selectedItems.fold<double>(0, (sum, item) {
                       if (item.item == null ||
                           item.quantity == 0 ||
-                          selectedPriceType == null) return sum;
+                          selectedPriceType == null) {
+                        return sum;
+                      }
                       double itemTotal =
                           item.getSelectedPrice(selectedPriceType!) *
                               item.quantity;
                       if (item.subItems != null) {
                         itemTotal += item.subItems!.fold(0, (subSum, subItem) {
-                          if (subItem.item == null || subItem.quantity == 0)
+                          if (subItem.item == null || subItem.quantity == 0) {
                             return subSum;
+                          }
                           return subSum +
                               (subItem.getSelectedPrice(selectedPriceType!) *
                                   subItem.quantity);

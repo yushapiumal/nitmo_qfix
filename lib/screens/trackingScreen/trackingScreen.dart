@@ -7,7 +7,7 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 class TrackingDetails extends StatefulWidget {
   static String routeName = "/tracking";
 
-  const TrackingDetails({Key? key, required this.csrId}) : super(key: key);
+  const TrackingDetails({super.key, required this.csrId});
   final csrId;
 
   @override

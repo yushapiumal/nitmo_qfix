@@ -11,7 +11,7 @@ import 'package:qfix_nitmo_new/helper/image_compress_helper.dart';
 class CropImageScreen extends StatefulWidget {
   final File imageFile;
 
-  const CropImageScreen({Key? key, required this.imageFile}) : super(key: key);
+  const CropImageScreen({super.key, required this.imageFile});
 
   @override
   State<CropImageScreen> createState() => _CropImageScreenState();

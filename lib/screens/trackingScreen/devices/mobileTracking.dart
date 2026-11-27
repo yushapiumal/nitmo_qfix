@@ -1,8 +1,5 @@
 import 'package:dotted_line/dotted_line.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
@@ -14,7 +11,7 @@ import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 
 
 class MobileTracking extends StatefulWidget {
-  const MobileTracking({Key? key, required this.csrId}) : super(key: key);
+  const MobileTracking({super.key, required this.csrId});
   final csrId;
   @override
   State<MobileTracking> createState() => _MobileTrackingState();
@@ -123,9 +120,9 @@ class _MobileTrackingState extends State<MobileTracking>
                             child: Padding(
                               padding: EdgeInsets.only(
                                   top: MediaQuery.of(context).size.height / 3),
-                              child: Center(
+                              child: const Center(
                                 child: CircularProgressIndicator(
-                                  valueColor: const AlwaysStoppedAnimation<Color>(
+                                  valueColor: AlwaysStoppedAnimation<Color>(
                                       Colors.blue),
                                 ),
                               ),
@@ -179,13 +176,13 @@ class _MobileTrackingState extends State<MobileTracking>
           ),
         ),
         Container(
-          decoration: BoxDecoration(
+          decoration: const BoxDecoration(
             color: ColorsRes.white,
-            borderRadius: const BorderRadius.all(Radius.circular(15)),
+            borderRadius: BorderRadius.all(Radius.circular(15)),
             boxShadow: [
               BoxShadow(
-                color: const Color.fromARGB(41, 0, 0, 0),
-                offset: const Offset(2, 5),
+                color: Color.fromARGB(41, 0, 0, 0),
+                offset: Offset(2, 5),
                 blurRadius: 10.0,
                 spreadRadius: 0,
               )

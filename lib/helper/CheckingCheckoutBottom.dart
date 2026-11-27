@@ -1,12 +1,7 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/api/geoShare.dart';
@@ -14,7 +9,7 @@ import 'package:qfix_nitmo_new/api/geoShare.dart';
 
 class CheckinCheckoutBottom extends StatefulWidget {
   const CheckinCheckoutBottom(
-      {Key? key,  required this.from, this.tempPickedDate}) : super(key: key);
+      {super.key,  required this.from, this.tempPickedDate});
   final from;
   final tempPickedDate;
   @override

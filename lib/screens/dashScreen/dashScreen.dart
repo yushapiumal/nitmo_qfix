@@ -18,7 +18,7 @@ import 'package:localstorage/localstorage.dart';
 
 class DashScreen extends StatefulWidget {
   static const String routeName = "/dash";
-  const DashScreen({Key? key}) : super(key: key);
+  const DashScreen({super.key});
 
   @override
   State<DashScreen> createState() => _DashScreenState();
@@ -820,6 +820,9 @@ class _DashScreenState extends State<DashScreen> {
                 if (options.isNotEmpty) _detailRow("Item Options", options),
                 _detailRow("Location", location),
                 _detailRow("UOM", uom),
+                if (minStock.isNotEmpty) _detailRow("Min Stock", minStock),
+                if (maxStock.isNotEmpty) _detailRow("Max Stock", maxStock),
+                if (reorder.isNotEmpty) _detailRow("Reorder Level", reorder),
                 _detailRow("Description", description),
                 const SizedBox(height: 20),
                 Wrap(
@@ -1536,9 +1539,11 @@ class _DashScreenState extends State<DashScreen> {
             ),
           // Items list or Empty/Search Prompt
           Expanded(
-            child: displayed.isEmpty
-                ? _buildEmptyOrSearchPrompt()
-                : RefreshIndicator(
+            child: _isLoading && displayed.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : displayed.isEmpty
+                    ? _buildEmptyOrSearchPrompt()
+                    : RefreshIndicator(
                         onRefresh: () => _manualRefreshFromFirebase(showToast: false),
                         child: ListView.builder(
                           controller: _scrollController,

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
@@ -11,7 +10,7 @@ import 'package:qfix_nitmo_new/helper/Slide_action.dart';
 import 'package:qfix_nitmo_new/screens/manageGRNScreen/manageGRNScreen.dart';
 
 class QRScanner extends StatefulWidget {
-  const QRScanner({Key? key, 
+  const QRScanner({super.key, 
     required this.ginTemplate,
     this.storeTemplate,
     this.grnTemplate,
@@ -19,7 +18,7 @@ class QRScanner extends StatefulWidget {
     this.refNo,
     this.prnNo,
     this.formReset,
-  }) : super(key: key);
+  });
 
   final bool ginTemplate;
   final bool? storeTemplate;

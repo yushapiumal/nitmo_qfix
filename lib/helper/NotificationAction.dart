@@ -4,13 +4,9 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 //import 'package:assets_audio_player/assets_audio_player.dart' as audioPlayer;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:localstorage/localstorage.dart';
 
 import 'package:overlay_support/overlay_support.dart';
-import 'package:flutter/services.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/DesignConfig.dart';
 import 'package:qfix_nitmo_new/model/PushNotificationModel.dart';
@@ -22,8 +18,8 @@ Future _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
 class NotificationAction extends StatefulWidget {
   const NotificationAction({
-    Key? key,
-  }) : super(key: key);
+    super.key,
+  });
 
   @override
   State<NotificationAction> createState() => _NotificationActionState();
@@ -133,19 +129,6 @@ class _NotificationActionState extends State<NotificationAction> {
     }
   }
 
- // final assetsAudioPlayer = audioPlayer.AssetsAudioPlayer();
-  //playAudio() async {
-  //  print('play');
-   // try {
-    //  await assetsAudioPlayer.open(
-      //  audioPlayer.Audio("assets/audio/alarm_buzzer.wav"),
-    //  );
-      // assetsAudioPlayer.toggleLoop();
-   // } catch (e) {
-   //   print('play error --> ${e}');
-   // }
- // }
-
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
@@ -197,7 +180,7 @@ class _NotificationActionState extends State<NotificationAction> {
 class NotificationBadge extends StatelessWidget {
   final int totalNotifications;
 
-  const NotificationBadge({Key? key, required this.totalNotifications}) : super(key: key);
+  const NotificationBadge({super.key, required this.totalNotifications});
 
   @override
   Widget build(BuildContext context) {

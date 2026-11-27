@@ -39,7 +39,7 @@ void main() async {
 }
 
 class NitmoAPP extends StatefulWidget {
-  const NitmoAPP({Key? key}) : super(key: key);
+  const NitmoAPP({super.key});
 
   @override
   State<NitmoAPP> createState() => _NitmoAPPState();

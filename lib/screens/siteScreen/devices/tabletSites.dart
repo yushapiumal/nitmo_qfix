@@ -1,13 +1,12 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 
 
 
 class TabletSites extends StatefulWidget {
-  const TabletSites({Key? key, required this.markUpdateTask}) : super(key: key);
+  const TabletSites({super.key, required this.markUpdateTask});
   final markUpdateTask;
 
   @override
@@ -70,15 +69,15 @@ class _TabletSitesState extends State<TabletSites>
                 children: [
                   Row(
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.input_rounded,
                         color: Colors.black,
                         size: 24.0,
                       ),
-                      SizedBox(width: 15),
+                      const SizedBox(width: 15),
                       Text(
                         AppLocalizations.of(context)!.markIn,
-                        style: TextStyle(
+                        style: const TextStyle(
                           color: Colors.black,
                           fontWeight: FontWeight.bold,
                         ),
@@ -119,15 +118,15 @@ class _TabletSitesState extends State<TabletSites>
                 children: [
                   Row(
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.output_rounded,
                         color: Colors.black,
                         size: 24.0,
                       ),
-                      SizedBox(width: 15),
+                      const SizedBox(width: 15),
                       Text(
                         AppLocalizations.of(context)!.markOut,
-                        style: TextStyle(
+                        style: const TextStyle(
                           color: Colors.black,
                           fontWeight: FontWeight.bold,
                         ),
@@ -168,15 +167,15 @@ class _TabletSitesState extends State<TabletSites>
                 children: [
                   Row(
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.motorcycle_rounded,
                         color: Colors.black,
                         size: 24.0,
                       ),
-                      SizedBox(width: 15),
+                      const SizedBox(width: 15),
                       Text(
                         AppLocalizations.of(context)!.onTheWay,
-                        style: TextStyle(
+                        style: const TextStyle(
                           color: Colors.black,
                           fontWeight: FontWeight.bold,
                         ),
@@ -205,12 +204,12 @@ class _TabletSitesState extends State<TabletSites>
               buttonOnTheWay(),
               btnDisable
                   ? Container(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 90),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 90),
                         child: Center(
                           child: CircularProgressIndicator(
                             valueColor:
-                                const AlwaysStoppedAnimation<Color>(Colors.blue),
+                                AlwaysStoppedAnimation<Color>(Colors.blue),
                           ),
                         ),
                       ),

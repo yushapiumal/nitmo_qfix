@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -13,11 +12,11 @@ class QRScannerPage extends StatefulWidget {
   final VoidCallback? onReset;
   final String itemName;
   const QRScannerPage({
-    Key? key,
+    super.key,
     required this.grnCode,
     this.onReset,
     required this.itemName,
-  }) : super(key: key);
+  });
 
   @override
   State<QRScannerPage> createState() => _QRScannerPageState();
@@ -396,31 +395,5 @@ class _QRScannerPageState extends State<QRScannerPage> {
         ],
       ),
     );
-  }
-
-  // Submit GRN data
-  Future<void> _submitGRN() async {
-    if (finalGRNIssueList.length != cartList.length) {
-      apiService.showToast('Please enter amounts for all items');
-      return;
-    }
-    setState(() => saveBtnDisable = true);
-    List lineItems = finalGRNIssueList.values
-        .map((val) => {'bin_number': val['scanId'], 'quantity': val['amount']})
-        .toList();
-
-    var data = {
-      'ref_type': 'GRN',
-      'ref_number': widget.grnCode,
-      'sid': '5555',
-      'line_items': jsonEncode(lineItems),
-    };
-
-    bool submit = await apiService.saveStoreLedger('receive', data);
-    if (submit) {
-      widget.onReset?.call();
-      Navigator.pop(context, amountController.text);
-    }
-    setState(() => saveBtnDisable = false);
   }
 }

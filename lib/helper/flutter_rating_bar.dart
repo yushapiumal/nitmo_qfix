@@ -218,7 +218,7 @@ class RatingBarIndicator extends StatefulWidget {
   /// {@macro flutterRatingBar.unratedColor}
   final Color? unratedColor;
 
-  const RatingBarIndicator({Key? key,
+  const RatingBarIndicator({super.key,
     required this.itemBuilder,
     this.rating = 0.0,
     this.itemCount = 5,
@@ -430,7 +430,7 @@ class RatingBar extends StatefulWidget {
   /// Default = [itemCount]
   final double? maxRating;
 
-  const RatingBar({ 
+  const RatingBar({super.key,  
     this.itemCount = 5,
     this.initialRating = 0.0,
     required this.onRatingUpdate,

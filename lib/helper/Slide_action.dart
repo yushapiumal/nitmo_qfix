@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/widgets.dart';
 
 const bool _kCloseOnTap = true;
 
@@ -10,10 +9,10 @@ abstract class ClosableSlideAction extends StatelessWidget {
   ///
   /// The [closeOnTap] argument must not be null.
   const ClosableSlideAction({
-    Key? key,
+    super.key,
     this.onTap,
     this.closeOnTap = _kCloseOnTap,
-  })  : super(key: key);
+  });
 
   /// A tap has occurred.
   final VoidCallback? onTap;
@@ -57,24 +56,19 @@ class SlideAction extends ClosableSlideAction {
   ///
   /// The [closeOnTap] argument must not be null.
   SlideAction({
-    Key? key,
+    super.key,
     required this.child,
-    VoidCallback? onTap,
+    super.onTap,
     Color? color,
     Decoration? decoration,
-    bool closeOnTap = _kCloseOnTap,
+    super.closeOnTap,
   })  : assert(decoration == null || decoration.debugAssertIsValid()),
         assert(
             color == null || decoration == null,
             'Cannot provide both a color and a decoration\n'
             'The color argument is just a shorthand for "decoration: new BoxDecoration(color: color)".'),
         decoration = decoration ??
-            (color != null ? BoxDecoration(color: color) : null),
-        super(
-          key: key,
-          onTap: onTap,
-          closeOnTap: closeOnTap,
-        );
+            (color != null ? BoxDecoration(color: color) : null);
 
   final Decoration? decoration;
 
@@ -98,20 +92,15 @@ class IconSlideAction extends ClosableSlideAction {
   ///
   /// The [closeOnTap] argument must not be null.
   const IconSlideAction({
-    Key? key,
+    super.key,
     required this.icon,
     this.caption,
     Color? color,
     this.foregroundColor,
     this.fontSize,
-    VoidCallback? onTap,
-    bool closeOnTap = _kCloseOnTap,
-  })  : color = color ?? Colors.white,
-        super(
-          key: key,
-          onTap: onTap,
-          closeOnTap: closeOnTap,
-        );
+    super.onTap,
+    super.closeOnTap,
+  })  : color = color ?? Colors.white;
 
   final IconData icon;
 

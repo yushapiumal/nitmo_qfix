@@ -1,20 +1,17 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 //import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localstorage/localstorage.dart';
-import 'package:octo_image/octo_image.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
-import 'package:qfix_nitmo_new/helper/StringsRes.dart';
 import 'package:qfix_nitmo_new/screens/homeScreen/homeScreen.dart';
 import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 
 class TabletLogin extends StatefulWidget {
-  const TabletLogin({Key? key}) : super(key: key);
+  const TabletLogin({super.key});
 
   @override
   State<TabletLogin> createState() => _TabletLoginState();
@@ -33,7 +30,6 @@ class _TabletLoginState extends State<TabletLogin>
   bool _validate = false;
   String errorMsg = "";
   APIService apiServer = APIService();
-  String? _deviceId;
   bool loader = false;
   @override
   void initState() {
@@ -379,10 +375,10 @@ class _TabletLoginState extends State<TabletLogin>
                             children: [
                               loader
                                   ? Container(
-                                      child: Center(
+                                      child: const Center(
                                         child: CircularProgressIndicator(
                                           valueColor:
-                                              const AlwaysStoppedAnimation<Color>(
+                                              AlwaysStoppedAnimation<Color>(
                                                   Colors.blue),
                                         ),
                                       ),

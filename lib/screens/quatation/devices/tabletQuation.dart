@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 class TabletQuotationOrInvoice extends StatefulWidget {
-  const TabletQuotationOrInvoice({Key? key}) : super(key: key);
+  const TabletQuotationOrInvoice({super.key});
 
   @override
   State<TabletQuotationOrInvoice> createState() => _TabletQuotationOrInvoiceState();

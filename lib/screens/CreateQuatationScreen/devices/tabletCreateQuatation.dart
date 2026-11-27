@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 class TabletCreateDocumentScreen extends StatefulWidget {
   final String documentType;
 
-  const TabletCreateDocumentScreen({Key? key, required this.documentType}) : super(key: key);
+  const TabletCreateDocumentScreen({super.key, required this.documentType});
 
   @override
   _TabletCreateDocumentScreenState createState() => _TabletCreateDocumentScreenState();

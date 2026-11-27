@@ -13,7 +13,7 @@ import 'package:qfix_nitmo_new/screens/quatation/quatation.dart';
 import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 
 class CustomDrawer extends StatefulWidget {
-  const CustomDrawer({Key? key}) : super(key: key);
+  const CustomDrawer({super.key});
 
   @override
   State<CustomDrawer> createState() => _CustomDrawerState();

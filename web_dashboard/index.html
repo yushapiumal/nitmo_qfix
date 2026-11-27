@@ -208,12 +208,12 @@
             </div>
           </div>
 
-          <!-- View Navigation Tabs (Desktop) -->
-          <div class="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+          <!-- View Navigation Tabs (Desktop & Wide Tablet) -->
+          <div class="hidden lg:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
             <button
               id="navTabCatalog"
               onclick="switchMainTab('catalog')"
-              class="flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-blue-700 shadow-xs transition-all cursor-pointer"
+              class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-blue-700 shadow-xs transition-all cursor-pointer"
             >
               <i data-lucide="package" class="w-3.5 h-3.5"></i>
               <span>Catalog</span>
@@ -222,25 +222,33 @@
             <button
               id="navTabActivity"
               onclick="switchMainTab('activity')"
-              class="flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all cursor-pointer"
+              class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all cursor-pointer"
             >
               <i data-lucide="calendar-check-2" class="w-3.5 h-3.5"></i>
-              <span>Daily Scan & Log</span>
+              <span>Daily Log</span>
               <span id="navTodayBadge" class="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold">+0 Today</span>
+            </button>
+            <button
+              id="navTabQtUpdate"
+              onclick="switchMainTab('qtUpdate')"
+              class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all cursor-pointer"
+            >
+              <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+              <span>QT Update</span>
             </button>
           </div>
 
           <!-- Connection Status & User Profile -->
-          <div class="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
 
-            <!-- Cloud sync status badge -->
-            <div id="connectionStatusBadge" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span id="connectionStatusText">Live Synced</span>
+            <!-- Cloud sync status badge: Green color dot only -->
+            <div id="connectionStatusBadge" class="inline-flex items-center justify-center p-1.5 rounded-full" title="Live Synced">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100"></span>
+              <span id="connectionStatusText" class="hidden"></span>
             </div>
 
             <!-- Mobile compact sync indicator dot -->
-            <div id="mobileSyncDot" class="sm:hidden w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100" title="Live Synced"></div>
+            <div id="mobileSyncDot" class="hidden w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100" title="Live Synced"></div>
 
             <button
               onclick="refreshData()"
@@ -255,7 +263,7 @@
               <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 font-semibold text-xs shrink-0">
                 AD
               </div>
-              <div class="hidden md:block text-left">
+              <div class="hidden lg:block text-left">
                 <div class="text-xs font-semibold text-slate-800 leading-tight">Admin</div>
                 <div class="text-[10px] text-slate-400">Inventory Manager</div>
               </div>
@@ -265,7 +273,7 @@
             <button
               onclick="handleLogout()"
               title="Sign Out"
-              class="flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 text-xs font-medium text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors border border-slate-200 cursor-pointer"
+              class="flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 text-xs font-medium text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors border border-slate-200 cursor-pointer"
             >
               <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
               <span class="hidden sm:inline">Sign Out</span>
@@ -275,8 +283,8 @@
       </div>
     </header>
 
-    <!-- Mobile Subheader Navigation Tabs -->
-    <div class="md:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-2">
+    <!-- Subheader Navigation Tabs (Mobile & Tablet) -->
+    <div class="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-2">
       <button
         id="mobileNavTabCatalog"
         onclick="switchMainTab('catalog')"
@@ -294,6 +302,14 @@
         <i data-lucide="calendar-check-2" class="w-3.5 h-3.5"></i>
         <span>Daily Log</span>
         <span id="mobileNavTodayBadge" class="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100 text-emerald-800 font-bold">+0</span>
+      </button>
+      <button
+        id="mobileNavTabQtUpdate"
+        onclick="switchMainTab('qtUpdate')"
+        class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200"
+      >
+        <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+        <span>QT Update</span>
       </button>
     </div>
 
@@ -796,6 +812,28 @@
                     <option value="DELETED">Removed / Deleted Only</option>
                   </select>
                 </div>
+
+                <!-- Search Input in Activity Log -->
+                <div class="relative flex-1 min-w-[200px] sm:min-w-[260px]">
+                  <span class="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none text-slate-400">
+                    <i data-lucide="search" class="w-3.5 h-3.5"></i>
+                  </span>
+                  <input
+                    type="text"
+                    id="activitySearchInput"
+                    placeholder="Search SKU, item name, user..."
+                    oninput="handleActivitySearch(this.value)"
+                    class="w-full pl-8 pr-7 py-1 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 shadow-2xs"
+                  />
+                  <button
+                    id="clearActivitySearchBtn"
+                    type="button"
+                    onclick="clearActivitySearch()"
+                    class="hidden absolute inset-y-0 right-0 flex items-center pr-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
               </div>
 
               <!-- Reset Button -->
@@ -819,7 +857,7 @@
                   <th class="py-3 px-4 text-center">NEWLY ADDED</th>
                   <th class="py-3 px-4 text-center">UPDATED</th>
                   <th class="py-3 px-4 text-center">REMOVED</th>
-                  <th class="py-3 px-4 text-center">TOTAL CHANGERS</th>
+                  <th class="py-3 px-4 text-center">TOTAL CHANGES</th>
                   <th class="py-3 px-4 hidden md:table-cell">TOP CATEGORIES</th>
                   <th class="py-3 px-4 hidden sm:table-cell">RECORDED BY</th>
                   <th class="py-3 px-4 text-right">ACTION</th>
@@ -836,6 +874,50 @@
         </div>
 
       </div><!-- End #activityTabContent -->
+
+      <!-- ===================================================================== -->
+      <!-- TAB 3: QT UPDATE & MULTI-LOCATION STOCK MANAGER -->
+      <!-- ===================================================================== -->
+      <div id="qtUpdateTabContent" class="hidden space-y-4 sm:space-y-6">
+
+        <!-- Compact Search Bar (Minimal space) -->
+        <div class="bg-white border border-slate-200/80 rounded-xl p-2.5 sm:p-3 shadow-xs">
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input
+              type="text"
+              id="qtUpdateSearchInput"
+              oninput="handleQtUpdateSearch(this.value)"
+              placeholder="Search by SKU, Name, Model, or Location..."
+              class="w-full pl-9 pr-9 py-2 bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200 rounded-lg text-xs sm:text-sm transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+            />
+            <button
+              id="qtUpdateClearSearch"
+              onclick="clearQtUpdateSearch()"
+              class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+            >
+              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Search Results List -->
+        <div class="bg-white border border-slate-200/80 rounded-xl sm:rounded-2xl p-4 sm:p-6 shadow-xs">
+          <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <i data-lucide="package" class="w-3.5 h-3.5 text-indigo-600"></i>
+              <span>Search Results (<span id="qtResultsCount">0</span>)</span>
+            </h3>
+            <span class="text-[11px] text-slate-400">Click "Locations" on an item to view, edit, or split stock</span>
+          </div>
+
+          <!-- Items Container -->
+          <div id="qtUpdateItemList" class="space-y-3">
+            <!-- Dynamic items rendered via JS -->
+          </div>
+        </div>
+
+      </div><!-- End #qtUpdateTabContent -->
 
     </main>
 
@@ -871,6 +953,66 @@
         >
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
+      </div>
+
+      <!-- Modal Filter / Search Toolbar -->
+      <div class="px-4 py-2.5 sm:px-6 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div class="relative flex-1 min-w-[200px]">
+          <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400">
+            <i data-lucide="search" class="w-3.5 h-3.5"></i>
+          </span>
+          <input
+            type="text"
+            id="dateItemsSearchInput"
+            placeholder="Search items by SKU, name, category, or user..."
+            oninput="handleDateItemsModalSearch(this.value)"
+            class="w-full pl-9 pr-8 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors"
+          />
+          <button
+            id="clearDateItemsSearchBtn"
+            type="button"
+            onclick="clearDateItemsModalSearch()"
+            class="hidden absolute inset-y-0 right-0 flex items-center pr-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+          >
+            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+
+        <!-- Filter pills for Actions inside Modal -->
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            id="modalActionBtn_ALL"
+            onclick="setDateModalActionFilter('ALL')"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white shadow-2xs cursor-pointer transition-colors"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            id="modalActionBtn_ADDED"
+            onclick="setDateModalActionFilter('ADDED')"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer transition-colors"
+          >
+            Added
+          </button>
+          <button
+            type="button"
+            id="modalActionBtn_MODIFIED"
+            onclick="setDateModalActionFilter('MODIFIED')"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer transition-colors"
+          >
+            Updated
+          </button>
+          <button
+            type="button"
+            id="modalActionBtn_DELETED"
+            onclick="setDateModalActionFilter('DELETED')"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer transition-colors"
+          >
+            Removed
+          </button>
+        </div>
       </div>
 
       <!-- Modal Body (Scrollable Table) -->
@@ -1500,7 +1642,7 @@
   <!-- ========================================================================= -->
   <!-- 4. QUICK ITEM DETAIL DRAWER -->
   <!-- ========================================================================= -->
-  <div id="detailDrawer" class="hidden fixed inset-0 z-40 flex justify-end bg-slate-900/30 backdrop-blur-xs transition-opacity" onclick="if(event.target === this) closeDetailDrawer()">
+  <div id="detailDrawer" class="hidden fixed inset-0 z-[60] flex justify-end bg-slate-900/40 backdrop-blur-xs transition-opacity" onclick="if(event.target === this) closeDetailDrawer()">
     <div class="w-full sm:max-w-md bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden">
       <!-- Header -->
       <div class="px-4 py-3.5 sm:px-6 sm:py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
@@ -1652,7 +1794,7 @@
   <!-- ========================================================================= -->
   <!-- 5. IMAGE LIGHTBOX MODAL -->
   <!-- ========================================================================= -->
-  <div id="lightboxModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/80 backdrop-blur-sm" onclick="closeLightbox()">
+  <div id="lightboxModal" class="hidden fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-slate-900/80 backdrop-blur-sm" onclick="closeLightbox()">
     <div class="max-w-3xl max-h-[90vh] bg-white rounded-2xl overflow-hidden shadow-2xl relative" onclick="event.stopPropagation()">
       <button onclick="closeLightbox()" class="absolute top-3 right-3 p-2 bg-slate-900/60 hover:bg-slate-900 text-white rounded-full transition-colors z-10 cursor-pointer">
         <i data-lucide="x" class="w-4 h-4"></i>
@@ -1665,7 +1807,7 @@
   <!-- ========================================================================= -->
   <!-- 6. TOAST NOTIFICATIONS -->
   <!-- ========================================================================= -->
-  <div id="toastContainer" class="fixed bottom-5 right-5 left-5 sm:left-auto sm:w-80 z-50 flex flex-col gap-2 pointer-events-none"></div>
+  <div id="toastContainer" class="fixed bottom-5 right-5 left-5 sm:left-auto sm:w-80 z-[80] flex flex-col gap-2 pointer-events-none"></div>
 
 
   <!-- ========================================================================= -->
@@ -2120,27 +2262,19 @@
     function updateConnectionStatus(isLive, label) {
       const badge = document.getElementById('connectionStatusBadge');
       const text = document.getElementById('connectionStatusText');
-      const mobileDot = document.getElementById('mobileSyncDot');
-      if (mobileDot) {
-        if (isLive) {
-          mobileDot.className = "sm:hidden w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100";
-          mobileDot.title = label;
-        } else {
-          mobileDot.className = "sm:hidden w-2.5 h-2.5 rounded-full bg-amber-500 ring-4 ring-amber-100";
-          mobileDot.title = label;
+      if (text) text.textContent = label || '';
+
+      if (badge) {
+        badge.classList.remove('hidden');
+        badge.title = label || (isLive ? "Live Synced" : "Disconnected");
+        const dot = badge.querySelector('span:first-child');
+        if (dot) {
+          if (isLive) {
+            dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100 animate-pulse";
+          } else {
+            dot.className = "w-2.5 h-2.5 rounded-full bg-amber-500 ring-4 ring-amber-100";
+          }
         }
-      }
-      if (!badge || !text) return;
-
-      badge.classList.remove('hidden');
-      text.textContent = label;
-
-      if (isLive) {
-        badge.className = "hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200";
-        badge.querySelector('span:first-child').className = "w-2 h-2 rounded-full bg-emerald-500 animate-pulse";
-      } else {
-        badge.className = "hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200";
-        badge.querySelector('span:first-child').className = "w-2 h-2 rounded-full bg-amber-500";
       }
     }
 
@@ -3638,9 +3772,37 @@
     function openDetailDrawer(itemOrKey) {
       let item = itemOrKey;
       if (typeof itemOrKey === 'string') {
-        item = allItems.find((x) => x._key === itemOrKey);
+        item = allItems.find((x) => 
+          x._key === itemOrKey || 
+          String(x.timestamp) === itemOrKey ||
+          x.item_key === itemOrKey ||
+          x.sku === itemOrKey ||
+          x.id === itemOrKey
+        );
+        if (!item && Array.isArray(computedActivityEvents)) {
+          const ev = computedActivityEvents.find(e => e.itemKey === itemOrKey || e.sku === itemOrKey);
+          if (ev && ev.item) {
+            item = ev.item;
+          } else if (ev) {
+            item = {
+              _key: ev.itemKey,
+              item_name: ev.itemName,
+              sku: ev.sku,
+              quantity: ev.quantity,
+              price: ev.price,
+              category: ev.category,
+              model: ev.model,
+              photo_url: ev.photo_url,
+              created_by: ev.user,
+              created_at: ev.timestamp
+            };
+          }
+        }
       }
-      if (!item || typeof item !== 'object') return;
+      if (!item || typeof item !== 'object') {
+        showToast("Item details not found in current catalog", "info");
+        return;
+      }
 
       activeDrawerItem = item;
       document.getElementById('drawerItemName').textContent = item.item_name || 'Item Details';
@@ -3671,10 +3833,18 @@
         placeholder.classList.remove('hidden');
       }
 
-      document.getElementById('drawerEditBtn').onclick = () => {
-        closeDetailDrawer();
-        openEditModal(item._key);
-      };
+      const editBtn = document.getElementById('drawerEditBtn');
+      if (editBtn) {
+        if (item._key && allItems.some(x => x._key === item._key)) {
+          editBtn.classList.remove('hidden');
+          editBtn.onclick = () => {
+            closeDetailDrawer();
+            openEditModal(item._key);
+          };
+        } else {
+          editBtn.classList.add('hidden');
+        }
+      }
 
       document.getElementById('detailDrawer').classList.remove('hidden');
       lucide.createIcons();
@@ -3783,59 +3953,527 @@
     }
 
     // --------------------------------------------------------------------------
-    // TAB NAVIGATION: CATALOG VS DAILY SCAN & ACTIVITY AUDIT LOG
+    // TAB NAVIGATION: CATALOG VS DAILY LOG VS QT UPDATE
     // --------------------------------------------------------------------------
     function switchMainTab(tab) {
       currentMainTab = tab;
       const catalogView = document.getElementById('catalogTabContent');
       const activityView = document.getElementById('activityTabContent');
+      const qtUpdateView = document.getElementById('qtUpdateTabContent');
 
       // Desktop tabs
       const navCatalog = document.getElementById('navTabCatalog');
       const navActivity = document.getElementById('navTabActivity');
+      const navQtUpdate = document.getElementById('navTabQtUpdate');
 
       // Mobile tabs
       const mobCatalog = document.getElementById('mobileNavTabCatalog');
       const mobActivity = document.getElementById('mobileNavTabActivity');
+      const mobQtUpdate = document.getElementById('mobileNavTabQtUpdate');
+
+      // Hide all tabs first
+      if (catalogView) catalogView.classList.add('hidden');
+      if (activityView) activityView.classList.add('hidden');
+      if (qtUpdateView) qtUpdateView.classList.add('hidden');
+
+      // Reset desktop tab styles
+      const defaultDesktopClass = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all cursor-pointer";
+      if (navCatalog) navCatalog.className = defaultDesktopClass;
+      if (navActivity) navActivity.className = defaultDesktopClass;
+      if (navQtUpdate) navQtUpdate.className = defaultDesktopClass;
+
+      // Reset mobile tab styles
+      const defaultMobileClass = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200";
+      if (mobCatalog) mobCatalog.className = defaultMobileClass;
+      if (mobActivity) mobActivity.className = defaultMobileClass;
+      if (mobQtUpdate) mobQtUpdate.className = defaultMobileClass;
 
       if (tab === 'activity') {
-        if (catalogView) catalogView.classList.add('hidden');
         if (activityView) activityView.classList.remove('hidden');
-
-        if (navCatalog) {
-          navCatalog.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all cursor-pointer";
-        }
-        if (navActivity) {
-          navActivity.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-emerald-700 shadow-xs transition-all cursor-pointer";
-        }
-
-        if (mobCatalog) {
-          mobCatalog.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200";
-        }
-        if (mobActivity) {
-          mobActivity.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
-        }
-
+        if (navActivity) navActivity.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-emerald-700 shadow-xs transition-all cursor-pointer";
+        if (mobActivity) mobActivity.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
         computeActivityData();
         renderActivityView();
+      } else if (tab === 'qtUpdate') {
+        if (qtUpdateView) qtUpdateView.classList.remove('hidden');
+        if (navQtUpdate) navQtUpdate.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-indigo-700 shadow-xs transition-all cursor-pointer";
+        if (mobQtUpdate) mobQtUpdate.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200";
+        renderQtUpdateItems();
       } else {
         if (catalogView) catalogView.classList.remove('hidden');
-        if (activityView) activityView.classList.add('hidden');
+        if (navCatalog) navCatalog.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-blue-700 shadow-xs transition-all cursor-pointer";
+        if (mobCatalog) mobCatalog.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200";
+      }
+      lucide.createIcons();
+    }
 
-        if (navCatalog) {
-          navCatalog.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-blue-700 shadow-xs transition-all cursor-pointer";
-        }
-        if (navActivity) {
-          navActivity.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all cursor-pointer";
-        }
+    // --------------------------------------------------------------------------
+    // QT UPDATE & MULTI-LOCATION STOCK MANAGER
+    // --------------------------------------------------------------------------
+    let qtSearchQuery = '';
+    const qtExpandedItemKeys = new Set();
+    const qtItemDraftLocations = {}; // key -> [{ location: string, quantity: number }]
 
-        if (mobCatalog) {
-          mobCatalog.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200";
-        }
-        if (mobActivity) {
-          mobActivity.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200";
+    function handleQtUpdateSearch(val) {
+      qtSearchQuery = (val || '').trim().toLowerCase();
+      const clearBtn = document.getElementById('qtUpdateClearSearch');
+      if (clearBtn) {
+        if (qtSearchQuery) {
+          clearBtn.classList.remove('hidden');
+        } else {
+          clearBtn.classList.add('hidden');
         }
       }
+      renderQtUpdateItems();
+    }
+
+    function clearQtUpdateSearch() {
+      const input = document.getElementById('qtUpdateSearchInput');
+      if (input) input.value = '';
+      qtSearchQuery = '';
+      const clearBtn = document.getElementById('qtUpdateClearSearch');
+      if (clearBtn) clearBtn.classList.add('hidden');
+      renderQtUpdateItems();
+    }
+
+    function getItemLocationsList(item) {
+      // 1. If stock_locations map exists
+      if (item.stock_locations && typeof item.stock_locations === 'object' && !Array.isArray(item.stock_locations)) {
+        const list = [];
+        Object.entries(item.stock_locations).forEach(([loc, q]) => {
+          if (loc && loc.trim()) {
+            list.push({ location: loc.trim(), quantity: parseFloat(q) || 0 });
+          }
+        });
+        if (list.length > 0) return list;
+      }
+
+      // 2. If location field has comma-separated syntax like "Rack A (70), Rack B (30)" or "Rack A: 70 | Rack B: 30"
+      const rawLoc = (item.location || '').toString().trim();
+      const totalQty = parseFloat(item.quantity || item.itemQuantity || 0) || 0;
+      if (rawLoc.includes('(') || rawLoc.includes(':')) {
+        const parts = rawLoc.split(/[,|]/);
+        const parsed = [];
+        for (const p of parts) {
+          const matchParen = p.match(/(.*?)\s*\(([\d.]+)\)/);
+          const matchColon = p.match(/(.*?)\s*:\s*([\d.]+)/);
+          if (matchParen) {
+            parsed.push({ location: matchParen[1].trim(), quantity: parseFloat(matchParen[2]) || 0 });
+          } else if (matchColon) {
+            parsed.push({ location: matchColon[1].trim(), quantity: parseFloat(matchColon[2]) || 0 });
+          }
+        }
+        if (parsed.length > 0) return parsed;
+      }
+
+      // 3. Single default location
+      return [{
+        location: rawLoc || 'Main Store',
+        quantity: totalQty
+      }];
+    }
+
+    function toggleQtLocationsPanel(itemKey) {
+      if (qtExpandedItemKeys.has(itemKey)) {
+        qtExpandedItemKeys.delete(itemKey);
+      } else {
+        qtExpandedItemKeys.add(itemKey);
+        // Initialize draft for this item if not present
+        const item = allItems.find(it => (it._key || it.timestamp || '').toString() === itemKey);
+        if (item) {
+          qtItemDraftLocations[itemKey] = JSON.parse(JSON.stringify(getItemLocationsList(item)));
+        }
+      }
+      renderQtUpdateItems();
+    }
+
+    function addQtLocationRow(itemKey) {
+      if (!qtItemDraftLocations[itemKey]) {
+        const item = allItems.find(it => (it._key || it.timestamp || '').toString() === itemKey);
+        qtItemDraftLocations[itemKey] = item ? JSON.parse(JSON.stringify(getItemLocationsList(item))) : [];
+      }
+      qtItemDraftLocations[itemKey].push({ location: '', quantity: 0 });
+      renderQtUpdateItems();
+    }
+
+    function removeQtLocationRow(itemKey, index) {
+      if (qtItemDraftLocations[itemKey] && qtItemDraftLocations[itemKey].length > 1) {
+        qtItemDraftLocations[itemKey].splice(index, 1);
+        renderQtUpdateItems();
+      } else {
+        showToast("At least one location entry is required", "warning");
+      }
+    }
+
+    function updateQtDraftField(itemKey, index, field, value) {
+      if (qtItemDraftLocations[itemKey] && qtItemDraftLocations[itemKey][index]) {
+        if (field === 'quantity') {
+          qtItemDraftLocations[itemKey][index].quantity = parseFloat(value) || 0;
+        } else {
+          qtItemDraftLocations[itemKey][index].location = value;
+        }
+        
+        const item = allItems.find(it => (it._key || it.timestamp || '').toString() === itemKey);
+        const originalQty = item ? getItemQtyNumber(item) : 0;
+        const currentSum = qtItemDraftLocations[itemKey].reduce((sum, r) => sum + (parseFloat(r.quantity) || 0), 0);
+        
+        const totalEl = document.getElementById(`qtDraftTotal_${itemKey}`);
+        if (totalEl) {
+          totalEl.textContent = currentSum;
+        }
+
+        const warnEl = document.getElementById(`qtDraftWarning_${itemKey}`);
+        const saveBtn = document.getElementById(`qtSaveBtn_${itemKey}`);
+        if (warnEl) {
+          const diff = Math.round((originalQty - currentSum) * 100) / 100;
+          if (diff === 0) {
+            warnEl.innerHTML = `<span class="text-emerald-600 font-semibold flex items-center gap-1"><i data-lucide="check-circle" class="w-3.5 h-3.5"></i> Total matches original stock (${originalQty})</span>`;
+            if (saveBtn) {
+              saveBtn.disabled = false;
+              saveBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+          } else if (diff > 0) {
+            warnEl.innerHTML = `<span class="text-amber-600 font-semibold flex items-center gap-1"><i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> Needs ${diff} more to match original total (${originalQty})</span>`;
+            if (saveBtn) {
+              saveBtn.disabled = true;
+              saveBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+          } else {
+            warnEl.innerHTML = `<span class="text-rose-600 font-semibold flex items-center gap-1"><i data-lucide="alert-circle" class="w-3.5 h-3.5"></i> Exceeds original total by ${Math.abs(diff)} (Original: ${originalQty})</span>`;
+            if (saveBtn) {
+              saveBtn.disabled = true;
+              saveBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+          }
+          lucide.createIcons();
+        }
+      }
+    }
+
+    async function saveQtLocations(itemKey) {
+      const rows = qtItemDraftLocations[itemKey];
+      if (!rows || rows.length === 0) {
+        showToast("No location entries to save", "warning");
+        return;
+      }
+
+      const itemIdx = allItems.findIndex(it => (it._key || it.timestamp || '').toString() === itemKey);
+      if (itemIdx === -1) {
+        showToast("Item not found", "error");
+        return;
+      }
+
+      const item = allItems[itemIdx];
+      const originalTotalQty = getItemQtyNumber(item);
+
+      // Clean & validate rows
+      const validRows = [];
+      let totalQty = 0;
+      for (const r of rows) {
+        const loc = (r.location || '').trim();
+        const q = parseFloat(r.quantity) || 0;
+        if (!loc) {
+          showToast("Please enter a location name for each row", "warning");
+          return;
+        }
+        validRows.push({ location: loc, quantity: q });
+        totalQty += q;
+      }
+
+      // Check that total quantity remains unchanged
+      const diff = Math.round((totalQty - originalTotalQty) * 100) / 100;
+      if (diff !== 0) {
+        showToast(`Quantity must match original total of ${originalTotalQty}! (Current sum: ${totalQty})`, "error");
+        return;
+      }
+
+      // Format location string & stock_locations map
+      let summaryLocationStr = "";
+      const stockLocationsMap = {};
+      validRows.forEach((r, idx) => {
+        stockLocationsMap[r.location] = r.quantity;
+        if (validRows.length === 1) {
+          summaryLocationStr = r.location;
+        } else {
+          summaryLocationStr += (idx > 0 ? ", " : "") + `${r.location} (${r.quantity})`;
+        }
+      });
+
+      const updatedPayload = {
+        quantity: originalTotalQty.toString(),
+        itemQuantity: originalTotalQty,
+        location: summaryLocationStr,
+        stock_locations: stockLocationsMap,
+        updated_at: Date.now(),
+        updated_by: 'admin (qt_update)'
+      };
+
+      // 1. Update in local array immediately
+      allItems[itemIdx] = {
+        ...allItems[itemIdx],
+        ...updatedPayload
+      };
+      safeCacheItems(allItems);
+      applyFilters();
+
+      // Close expanded panel
+      qtExpandedItemKeys.delete(itemKey);
+      delete qtItemDraftLocations[itemKey];
+      renderQtUpdateItems();
+
+      showToast(`Saved locations! Total stock remains ${originalTotalQty} across ${validRows.length} location(s)`, "success");
+
+      // 2. Sync to Firebase Realtime Database
+      const targetPath = `${window.currentDbPath || 'vijaya_holding/items'}/${itemKey}`;
+      try {
+        if (firebaseDb) {
+          await firebaseDb.ref(targetPath).update(updatedPayload);
+        } else {
+          const patchUrl = `https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`;
+          await fetch(patchUrl, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(updatedPayload)
+          });
+        }
+      } catch (e) {
+        console.warn("Background Firebase sync notice:", e);
+      }
+    }
+
+    function renderQtUpdateItems() {
+      const container = document.getElementById('qtUpdateItemList');
+      const countEl = document.getElementById('qtResultsCount');
+      if (!container) return;
+
+      // 1. If user hasn't searched yet, show initial friendly search prompt (do not show items)
+      if (!qtSearchQuery) {
+        if (countEl) countEl.textContent = '0';
+        container.innerHTML = `
+          <div class="text-center py-12 sm:py-16 px-4 text-slate-400">
+            <div class="w-14 h-14 sm:w-16 sm:h-16 mx-auto mb-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-100/80 flex items-center justify-center text-indigo-500 shadow-xs">
+              <i data-lucide="search" class="w-7 h-7 sm:w-8 sm:h-8"></i>
+            </div>
+            <h4 class="text-sm sm:text-base font-bold text-slate-700">Search for an item to update locations</h4>
+            <p class="text-xs text-slate-400 max-w-md mx-auto mt-1.5">
+              Type an item name, SKU, or model in the search box above to view and manage its warehouse locations and quantities.
+            </p>
+          </div>
+        `;
+        lucide.createIcons();
+        return;
+      }
+
+      let items = [...allItems];
+      items = items.filter(it => {
+        const name = String(it.item_name || '').toLowerCase();
+        const sku = String(it.sku || it.item_code || '').toLowerCase();
+        const category = String(it.category || '').toLowerCase();
+        const model = String(it.model || '').toLowerCase();
+        const loc = String(it.location || '').toLowerCase();
+        return name.includes(qtSearchQuery) ||
+               sku.includes(qtSearchQuery) ||
+               category.includes(qtSearchQuery) ||
+               model.includes(qtSearchQuery) ||
+               loc.includes(qtSearchQuery);
+      });
+
+      if (countEl) countEl.textContent = items.length;
+
+      if (items.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-12 px-4 text-slate-400">
+            <div class="w-12 h-12 mx-auto mb-3 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
+              <i data-lucide="search-x" class="w-6 h-6"></i>
+            </div>
+            <p class="text-sm font-semibold text-slate-600">No items match your search</p>
+            <p class="text-xs text-slate-400 mt-1">Try searching by a different name, SKU, or clear the search query.</p>
+          </div>
+        `;
+        lucide.createIcons();
+        return;
+      }
+
+      // Display up to 50 items for super fast rendering
+      const displayItems = items.slice(0, 50);
+
+      container.innerHTML = displayItems.map(item => {
+        const key = (item._key || item.timestamp || '').toString();
+        const sku = item.sku || item.item_code || 'NO-SKU';
+        const name = item.item_name || 'Unnamed Item';
+        const currentQty = getItemQtyNumber(item);
+        const currentLoc = item.location || 'Not Specified';
+        const uom = item.uom || 'units';
+        const isExpanded = qtExpandedItemKeys.has(key);
+
+        const currentLocationsList = qtItemDraftLocations[key] || getItemLocationsList(item);
+        const draftTotal = currentLocationsList.reduce((sum, r) => sum + (parseFloat(r.quantity) || 0), 0);
+
+        const photo = item.photo_url || '';
+        const photoSrc = formatPhotoSrc(photo);
+        let imageHtml = '';
+        if (photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://')))) {
+          imageHtml = `
+            <div class="w-12 h-12 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 cursor-zoom-in relative flex items-center justify-center" onclick="event.stopPropagation(); openLightbox('${escapeHtml(key)}')">
+              <img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Thumbnail" class="w-full h-full object-cover ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');" />
+              <div class="${photoSrc ? 'hidden' : ''} placeholder-avatar w-full h-full flex items-center justify-center text-slate-300 absolute inset-0"><i data-lucide="package" class="w-5 h-5"></i></div>
+            </div>`;
+        } else {
+          imageHtml = `
+            <div class="w-12 h-12 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0">
+              <i data-lucide="package" class="w-5 h-5"></i>
+            </div>`;
+        }
+
+        return `
+          <div class="border border-slate-200 rounded-xl bg-white overflow-hidden transition-all shadow-2xs hover:border-slate-300">
+            <!-- Item Main Row -->
+            <div class="p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+              <div class="flex items-start gap-3 min-w-0">
+                ${imageHtml}
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <h4 class="text-xs sm:text-sm font-semibold text-slate-900 truncate">${escapeHtml(name)}</h4>
+                    ${item.model ? `<span class="text-[10px] sm:text-[11px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">${escapeHtml(item.model)}</span>` : ''}
+                  </div>
+                  <div class="flex items-center gap-2 sm:gap-3 text-xs text-slate-500 mt-1 flex-wrap">
+                    <span class="flex items-center gap-1 font-medium text-slate-700">
+                      <i data-lucide="boxes" class="w-3.5 h-3.5 text-slate-400"></i>
+                      Total Qty: <strong class="text-slate-900">${currentQty}</strong> ${escapeHtml(uom)}
+                    </span>
+                    <span class="flex items-center gap-1 text-slate-600">
+                      <i data-lucide="map-pin" class="w-3.5 h-3.5 text-indigo-500"></i>
+                      <span class="truncate max-w-[200px] sm:max-w-xs md:max-w-md">${escapeHtml(currentLoc)}</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Action Button: Locations (hidden when panel is open) -->
+              ${!isExpanded ? `
+                <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <button
+                    type="button"
+                    onclick="toggleQtLocationsPanel('${escapeHtml(key)}')"
+                    class="flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-all cursor-pointer"
+                  >
+                    <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+                    <span>Locations</span>
+                    ${currentLocationsList.length > 1 ? `<span class="px-1.5 py-0.2 rounded text-[10px] bg-indigo-200 text-indigo-800">${currentLocationsList.length}</span>` : ''}
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- Locations Multi-Location Expandable Panel -->
+            ${isExpanded ? `
+              <div class="bg-slate-50 border-t border-slate-200 p-3 sm:p-5 space-y-3 sm:space-y-4">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                  <div id="qtDraftWarning_${key}" class="text-[11px]">
+                    ${Math.round((currentQty - draftTotal) * 100) / 100 === 0
+                      ? `<span class="text-emerald-600 font-semibold flex items-center gap-1"><i data-lucide="check-circle" class="w-3.5 h-3.5"></i> Total matches original stock (${currentQty})</span>`
+                      : `<span class="text-amber-600 font-semibold flex items-center gap-1"><i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> Must sum to original stock: ${currentQty} ${escapeHtml(uom)}</span>`}
+                  </div>
+                  <div class="flex items-center gap-2 sm:gap-3">
+                    <span class="text-xs text-slate-600">
+                      Sum: <strong id="qtDraftTotal_${key}" class="text-indigo-700 font-bold text-sm">${draftTotal}</strong> / <span class="font-bold text-slate-800">${currentQty}</span> ${escapeHtml(uom)}
+                    </span>
+                    <button
+                      type="button"
+                      onclick="addQtLocationRow('${escapeHtml(key)}')"
+                      class="flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors cursor-pointer"
+                      title="Add another location for this item"
+                    >
+                      <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                      <span>Add Location</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Location Rows Table / Form -->
+                <div class="space-y-2">
+                  ${currentLocationsList.map((row, idx) => `
+                    <div class="flex items-center gap-2 sm:gap-3 bg-white p-2 sm:p-3 rounded-xl border border-slate-200 shadow-2xs">
+                      <div class="w-5 sm:w-6 text-center text-xs font-bold text-slate-400">#${idx + 1}</div>
+                      
+                      <!-- Location Input -->
+                      <div class="flex-1 min-w-0">
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-0.5">Location / Shelf</label>
+                        <div class="relative">
+                          <i data-lucide="map-pin" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+                          <input
+                            type="text"
+                            value="${escapeHtml(row.location || '')}"
+                            oninput="updateQtDraftField('${escapeHtml(key)}', ${idx}, 'location', this.value)"
+                            placeholder="e.g. Rack A-1, Bin 4, Workshop"
+                            class="w-full pl-8 pr-2.5 sm:pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                          />
+                        </div>
+                      </div>
+
+                      <!-- Quantity Input -->
+                      <div class="w-24 sm:w-32 md:w-36">
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-0.5">Quantity</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value="${row.quantity !== undefined ? row.quantity : 0}"
+                          oninput="updateQtDraftField('${escapeHtml(key)}', ${idx}, 'quantity', this.value)"
+                          placeholder="0"
+                          class="w-full px-2.5 sm:px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                        />
+                      </div>
+
+                      <!-- Remove Button -->
+                      <div class="pt-3.5">
+                        <button
+                          type="button"
+                          onclick="removeQtLocationRow('${escapeHtml(key)}', ${idx})"
+                          class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                          title="Remove this location"
+                        >
+                          <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        </button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+
+                <!-- Save & Cancel Buttons -->
+                <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onclick="toggleQtLocationsPanel('${escapeHtml(key)}')"
+                    class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    id="qtSaveBtn_${key}"
+                    type="button"
+                    onclick="saveQtLocations('${escapeHtml(key)}')"
+                    ${Math.round((currentQty - draftTotal) * 100) / 100 !== 0 ? 'disabled' : ''}
+                    class="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer ${Math.round((currentQty - draftTotal) * 100) / 100 !== 0 ? 'opacity-50 cursor-not-allowed' : ''}"
+                  >
+                    <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                    <span>Save Locations</span>
+                  </button>
+                </div>
+
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      if (items.length > 50) {
+        container.innerHTML += `
+          <div class="text-center py-3 text-xs text-slate-500">
+            Showing first 50 results of ${items.length} matching items. Refine your search above to find specific items.
+          </div>
+        `;
+      }
+
       lucide.createIcons();
     }
 
@@ -4222,11 +4860,7 @@
 
     function filterActivityToDate(dateStr) {
       setActivityRange(dateStr);
-      // Smooth scroll down to detailed table
-      const detailedTable = document.getElementById('detailedActivityTableBody');
-      if (detailedTable) {
-        detailedTable.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
+      openDateItemsModal(dateStr);
     }
 
     function handleActivityActionFilter(action) {
@@ -4257,7 +4891,7 @@
     }
 
     // --------------------------------------------------------------------------
-    // RENDER ACTIVITY VIEW: KPIS, BREAKDOWN TABLE, DETAILED FEED
+    // RENDER ACTIVITY VIEW: KPIS, BREAKDOWN TABLE
     // --------------------------------------------------------------------------
     function renderActivityView() {
       renderActivityKpis();
@@ -4265,80 +4899,31 @@
       lucide.createIcons();
     }
 
+    // State for Date Items Popup Modal
+    let currentDateModalKey = null;
+    let dateModalActionFilter = 'ALL';
+    let dateModalSearchQuery = '';
+
     function openDateItemsModal(dateKey) {
+      currentDateModalKey = dateKey;
+      dateModalActionFilter = selectedActivityAction || 'ALL';
+      dateModalSearchQuery = '';
+
+      const searchInput = document.getElementById('dateItemsSearchInput');
+      if (searchInput) searchInput.value = '';
+      const clearSearchBtn = document.getElementById('clearDateItemsSearchBtn');
+      if (clearSearchBtn) clearSearchBtn.classList.add('hidden');
+
       const modal = document.getElementById('dateItemsModal');
       const titleEl = document.getElementById('dateItemsModalTitle');
-      const subEl = document.getElementById('dateItemsModalSubtitle');
-      const tbody = document.getElementById('dateItemsModalTableBody');
-      const countEl = document.getElementById('dateItemsModalCount');
-      if (!modal || !tbody) return;
+      if (!modal) return;
 
       const group = dailyActivityGroups.find(g => g.dateKey === dateKey);
       const displayDate = group ? group.displayDate : dateKey;
-
       if (titleEl) titleEl.textContent = `Activity Items — ${displayDate}`;
 
-      const events = computedActivityEvents.filter(ev => ev.dateKey === dateKey);
-      if (subEl) subEl.textContent = `${events.length} item event${events.length === 1 ? '' : 's'} recorded on this date`;
-      if (countEl) countEl.textContent = `${events.length} event${events.length === 1 ? '' : 's'}`;
-
-      if (events.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400 font-medium">No item activity found for this date</td></tr>`;
-      } else {
-        let html = '';
-        events.forEach(ev => {
-          let actionBadge = '';
-          if (ev.action === 'ADDED') {
-            actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Added</span>';
-          } else if (ev.action === 'MODIFIED') {
-            actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Updated</span>';
-          } else if (ev.action === 'DELETED') {
-            actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-200">Removed</span>';
-          }
-
-          const priceFormatted = (typeof ev.price === 'number' && !isNaN(ev.price)) 
-            ? 'Rs. ' + ev.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-            : '-';
-
-          html += `
-            <tr class="hover:bg-slate-50 transition-colors">
-              <td class="py-2.5 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                ${escapeHtml(ev.timeStr || '--:--')}
-              </td>
-              <td class="py-2.5 px-3 whitespace-nowrap">
-                ${actionBadge}
-              </td>
-              <td class="py-2.5 px-4">
-                <div class="font-bold text-slate-900">${escapeHtml(ev.itemName || 'Unnamed Item')}</div>
-                <div class="text-[10px] font-mono text-slate-500">SKU: ${escapeHtml(ev.sku || '-')}</div>
-              </td>
-              <td class="py-2.5 px-3 hidden md:table-cell text-slate-600">
-                <div>${escapeHtml(ev.category || '-')}</div>
-                <div class="text-[10px] text-slate-400">${escapeHtml(ev.model || '-')}</div>
-              </td>
-              <td class="py-2.5 px-3 text-center font-bold text-slate-800">
-                ${ev.quantity ?? '-'}
-              </td>
-              <td class="py-2.5 px-3 text-right font-semibold text-slate-900 whitespace-nowrap">
-                ${priceFormatted}
-              </td>
-              <td class="py-2.5 px-3 hidden sm:table-cell text-slate-600 whitespace-nowrap">
-                ${escapeHtml(ev.user || 'Admin')}
-              </td>
-              <td class="py-2.5 px-3 text-right whitespace-nowrap">
-                <button
-                  onclick="openDetailDrawer('${ev.itemKey}')"
-                  class="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                  title="View Item Details"
-                >
-                  <i data-lucide="eye" class="w-3.5 h-3.5"></i>
-                </button>
-              </td>
-            </tr>
-          `;
-        });
-        tbody.innerHTML = html;
-      }
+      updateDateModalActionButtons();
+      renderDateModalItems();
 
       modal.classList.remove('hidden');
       document.body.classList.add('overflow-hidden');
@@ -4349,6 +4934,154 @@
       const modal = document.getElementById('dateItemsModal');
       if (modal) modal.classList.add('hidden');
       document.body.classList.remove('overflow-hidden');
+      currentDateModalKey = null;
+    }
+
+    function setDateModalActionFilter(action) {
+      dateModalActionFilter = action;
+      updateDateModalActionButtons();
+      renderDateModalItems();
+      lucide.createIcons();
+    }
+
+    function updateDateModalActionButtons() {
+      const actions = ['ALL', 'ADDED', 'MODIFIED', 'DELETED'];
+      actions.forEach(act => {
+        const btn = document.getElementById(`modalActionBtn_${act}`);
+        if (!btn) return;
+        if (dateModalActionFilter === act) {
+          btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white shadow-2xs cursor-pointer transition-colors";
+        } else {
+          btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer transition-colors";
+        }
+      });
+    }
+
+    function handleDateItemsModalSearch(val) {
+      dateModalSearchQuery = val.trim();
+      const clearBtn = document.getElementById('clearDateItemsSearchBtn');
+      if (clearBtn) {
+        if (dateModalSearchQuery) clearBtn.classList.remove('hidden');
+        else clearBtn.classList.add('hidden');
+      }
+      renderDateModalItems();
+      lucide.createIcons();
+    }
+
+    function clearDateItemsModalSearch() {
+      dateModalSearchQuery = '';
+      const input = document.getElementById('dateItemsSearchInput');
+      if (input) input.value = '';
+      const clearBtn = document.getElementById('clearDateItemsSearchBtn');
+      if (clearBtn) clearBtn.classList.add('hidden');
+      renderDateModalItems();
+      lucide.createIcons();
+    }
+
+    function renderDateModalItems() {
+      const tbody = document.getElementById('dateItemsModalTableBody');
+      const subEl = document.getElementById('dateItemsModalSubtitle');
+      const countEl = document.getElementById('dateItemsModalCount');
+      if (!tbody || !currentDateModalKey) return;
+
+      const allDateEvents = computedActivityEvents.filter(ev => ev.dateKey === currentDateModalKey);
+      let filtered = allDateEvents;
+
+      if (dateModalActionFilter !== 'ALL') {
+        filtered = filtered.filter(ev => ev.action === dateModalActionFilter);
+      }
+
+      if (dateModalSearchQuery) {
+        const q = dateModalSearchQuery.toLowerCase();
+        filtered = filtered.filter(ev => 
+          (ev.sku && ev.sku.toLowerCase().includes(q)) ||
+          (ev.itemName && ev.itemName.toLowerCase().includes(q)) ||
+          (ev.category && ev.category.toLowerCase().includes(q)) ||
+          (ev.model && ev.model.toLowerCase().includes(q)) ||
+          (ev.user && ev.user.toLowerCase().includes(q))
+        );
+      }
+
+      if (subEl) {
+        subEl.textContent = `${filtered.length} of ${allDateEvents.length} events recorded on this date`;
+      }
+      if (countEl) countEl.textContent = `${filtered.length} event${filtered.length === 1 ? '' : 's'}`;
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400 font-medium">No matching item activity found</td></tr>`;
+        return;
+      }
+
+      let html = '';
+      filtered.forEach(ev => {
+        let actionBadge = '';
+        if (ev.action === 'ADDED') {
+          actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Added</span>';
+        } else if (ev.action === 'MODIFIED') {
+          actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Updated</span>';
+        } else if (ev.action === 'DELETED') {
+          actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-200">Removed</span>';
+        }
+
+        const priceNum = Number(ev.price);
+        const priceFormatted = (!isNaN(priceNum) && priceNum > 0)
+          ? 'Rs. ' + priceNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+          : (ev.price ? `Rs. ${ev.price}` : '-');
+
+        const photoSrc = formatPhotoSrc(ev.photo_url);
+        const photoHtml = photoSrc
+          ? `<img src="${photoSrc}" alt="${escapeHtml(ev.itemName)}" class="w-8 h-8 rounded-lg object-cover bg-slate-100 border border-slate-200 shrink-0 cursor-pointer" onclick="openLightbox('${photoSrc}')" />`
+          : `<div class="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0"><i data-lucide="package" class="w-3.5 h-3.5"></i></div>`;
+
+        const safeKey = escapeHtml(ev.itemKey || '').replace(/'/g, "\\'");
+
+        html += `
+          <tr class="hover:bg-slate-50 transition-colors">
+            <td class="py-2.5 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+              ${escapeHtml(ev.timeStr || '--:--')}
+            </td>
+            <td class="py-2.5 px-3 whitespace-nowrap">
+              ${actionBadge}
+            </td>
+            <td class="py-2.5 px-4">
+              <div class="flex items-center gap-2.5">
+                ${photoHtml}
+                <div class="min-w-0">
+                  <div class="font-bold text-slate-900 truncate max-w-[200px] hover:text-blue-600 cursor-pointer" onclick="openDetailDrawer('${safeKey}')">
+                    ${escapeHtml(ev.itemName || 'Unnamed Item')}
+                  </div>
+                  <div class="text-[10px] font-mono text-slate-500 truncate max-w-[150px]">
+                    SKU: ${escapeHtml(ev.sku || '-')}
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td class="py-2.5 px-3 hidden md:table-cell text-slate-600">
+              <div>${escapeHtml(ev.category || '-')}</div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(ev.model || '-')}</div>
+            </td>
+            <td class="py-2.5 px-3 text-center font-bold text-slate-800">
+              ${ev.quantity ?? '-'}
+            </td>
+            <td class="py-2.5 px-3 text-right font-semibold text-slate-900 whitespace-nowrap">
+              ${priceFormatted}
+            </td>
+            <td class="py-2.5 px-3 hidden sm:table-cell text-slate-600 whitespace-nowrap">
+              ${escapeHtml(ev.user || 'Admin')}
+            </td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap">
+              <button
+                onclick="openDetailDrawer('${safeKey}')"
+                class="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                title="View Item Details"
+              >
+                <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+              </button>
+            </td>
+          </tr>
+        `;
+      });
+      tbody.innerHTML = html;
     }
 
     function renderActivityKpis() {
@@ -4370,9 +5103,17 @@
       if (elAdded) elAdded.textContent = added.toLocaleString();
       if (elMod) elMod.textContent = modified.toLocaleString();
       if (elDel) elDel.textContent = deleted.toLocaleString();
+
       const activeDaysCount = selectedActivityRange !== 'ALL'
         ? (filteredActivityEvents.length > 0 ? 1 : 0)
-        : dailyActivityGroups.length;
+        : (selectedActivityAction !== 'ALL'
+            ? dailyActivityGroups.filter(g => {
+                if (selectedActivityAction === 'ADDED') return g.addedCount > 0;
+                if (selectedActivityAction === 'MODIFIED') return g.modifiedCount > 0;
+                if (selectedActivityAction === 'DELETED') return g.deletedCount > 0;
+                return true;
+              }).length
+            : dailyActivityGroups.length);
       if (elDays) elDays.textContent = activeDaysCount.toLocaleString();
 
       const todayKey = toDateKey(new Date());
@@ -4391,14 +5132,36 @@
       if (!tbody) return;
 
       // Filter to only the picked date if a date is selected
-      const displayedGroups = selectedActivityRange !== 'ALL'
+      let displayedGroups = selectedActivityRange !== 'ALL'
         ? dailyActivityGroups.filter(grp => grp.dateKey === selectedActivityRange)
         : dailyActivityGroups;
 
+      if (selectedActivityAction !== 'ALL') {
+        if (selectedActivityAction === 'ADDED') {
+          displayedGroups = displayedGroups.filter(grp => grp.addedCount > 0);
+        } else if (selectedActivityAction === 'MODIFIED') {
+          displayedGroups = displayedGroups.filter(grp => grp.modifiedCount > 0);
+        } else if (selectedActivityAction === 'DELETED') {
+          displayedGroups = displayedGroups.filter(grp => grp.deletedCount > 0);
+        }
+      }
+
+      if (activitySearchQuery) {
+        const matchingDates = new Set(filteredActivityEvents.map(ev => ev.dateKey));
+        displayedGroups = displayedGroups.filter(grp => matchingDates.has(grp.dateKey));
+      }
+
       if (displayedGroups.length === 0) {
-        const dateMsg = selectedActivityRange !== 'ALL'
-          ? `No activity recorded for ${escapeHtml(selectedActivityRange)}`
-          : 'No activity dates recorded yet';
+        let dateMsg = 'No activity dates recorded yet';
+        if (selectedActivityRange !== 'ALL' && selectedActivityAction !== 'ALL') {
+          dateMsg = `No ${selectedActivityAction.toLowerCase()} activity recorded for ${escapeHtml(selectedActivityRange)}`;
+        } else if (selectedActivityRange !== 'ALL') {
+          dateMsg = `No activity recorded for ${escapeHtml(selectedActivityRange)}`;
+        } else if (selectedActivityAction !== 'ALL') {
+          dateMsg = `No ${selectedActivityAction.toLowerCase()} activity recorded`;
+        } else if (activitySearchQuery) {
+          dateMsg = `No activity dates found matching "${escapeHtml(activitySearchQuery)}"`;
+        }
         tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400 font-medium">${dateMsg}</td></tr>`;
         if (tfoot) tfoot.innerHTML = '';
         if (countEl) countEl.textContent = '0';
@@ -4485,7 +5248,7 @@
         const totalChangesAll = totalAdded + totalModified + totalDeleted;
         const footerLabel = selectedActivityRange !== 'ALL'
           ? `Total for Selected Date`
-          : `Total Across ${dailyActivityGroups.length} Dates`;
+          : `Total Across ${displayedGroups.length} Dates`;
         tfoot.innerHTML = `
           <tr>
             <td class="py-3 px-4 sm:px-6">${footerLabel}</td>
@@ -4495,152 +5258,9 @@
             <td class="py-3 px-4 text-center font-extrabold text-slate-900">${totalChangesAll.toLocaleString()}</td>
             <td class="py-3 px-4 hidden md:table-cell">-</td>
             <td class="py-3 px-4 hidden sm:table-cell">-</td>
-            <td class="py-3 px-4 text-right text-slate-400">${selectedActivityRange !== 'ALL' ? '1 Date' : 'All Dates'}</td>
+            <td class="py-3 px-4 text-right text-slate-400">${selectedActivityRange !== 'ALL' ? '1 Date' : `${displayedGroups.length} Dates`}</td>
           </tr>
         `;
-      }
-    }
-
-    function renderActivityDetailedTable() {
-      const tbody = document.getElementById('detailedActivityTableBody');
-      const emptyState = document.getElementById('activityEmptyState');
-      const countBadge = document.getElementById('detailedFeedCountBadge');
-      const subtitle = document.getElementById('detailedFeedSubtitle');
-      if (!tbody) return;
-
-      if (countBadge) countBadge.textContent = `${filteredActivityEvents.length.toLocaleString()} events`;
-
-      if (subtitle) {
-        if (selectedActivityRange !== 'ALL') {
-          subtitle.textContent = `Filtered to ${formatDisplayDate(selectedActivityRange)}`;
-        } else {
-          subtitle.textContent = `Showing all item events`;
-        }
-      }
-
-      if (filteredActivityEvents.length === 0) {
-        tbody.innerHTML = '';
-        if (emptyState) emptyState.classList.remove('hidden');
-        return;
-      }
-
-      if (emptyState) emptyState.classList.add('hidden');
-
-      // Pagination slice
-      const startIdx = (activityCurrentPage - 1) * activityPageSize;
-      const endIdx = Math.min(startIdx + activityPageSize, filteredActivityEvents.length);
-      const pageEvents = filteredActivityEvents.slice(startIdx, endIdx);
-
-      let html = '';
-      pageEvents.forEach((ev) => {
-        let actionBadge = '';
-        if (ev.action === 'ADDED') {
-          actionBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <i data-lucide="plus" class="w-3 h-3"></i> Scanned & Added
-          </span>`;
-        } else if (ev.action === 'MODIFIED') {
-          actionBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-            <i data-lucide="edit" class="w-3 h-3"></i> Modified
-          </span>`;
-        } else {
-          actionBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200">
-            <i data-lucide="trash-2" class="w-3 h-3"></i> Deleted / Removed
-          </span>`;
-        }
-
-        const photoSrc = formatPhotoSrc(ev.photo_url);
-        const photoHtml = photoSrc
-          ? `<img src="${photoSrc}" alt="${escapeHtml(ev.itemName)}" class="w-9 h-9 rounded-lg object-cover bg-slate-100 border border-slate-200 shrink-0 cursor-pointer" onclick="openLightbox('${photoSrc}')" />`
-          : `<div class="w-9 h-9 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0"><i data-lucide="package" class="w-4 h-4"></i></div>`;
-
-        html += `
-          <tr class="hover:bg-slate-50/80 transition-colors">
-            <td class="py-3 px-4 sm:px-6 whitespace-nowrap">
-              <div class="text-xs font-semibold text-slate-900">${escapeHtml(ev.timeStr)}</div>
-              <div class="text-[10px] text-slate-400 font-medium">${escapeHtml(ev.dateKey)}</div>
-            </td>
-            <td class="py-3 px-4 whitespace-nowrap">
-              ${actionBadge}
-            </td>
-            <td class="py-3 px-4">
-              <div class="flex items-center gap-3">
-                ${photoHtml}
-                <div class="min-w-0">
-                  <div class="font-bold text-slate-900 truncate max-w-[200px] sm:max-w-xs hover:text-blue-600 cursor-pointer" onclick="openDetailDrawer('${ev.itemKey}')">
-                    ${escapeHtml(ev.itemName)}
-                  </div>
-                  <div class="font-mono text-[11px] text-slate-500 font-medium truncate max-w-[160px]">
-                    ${escapeHtml(ev.sku || '-')}
-                  </div>
-                </div>
-              </div>
-            </td>
-            <td class="py-3 px-4 hidden md:table-cell">
-              <div class="font-medium text-slate-800">${escapeHtml(ev.category || 'General')}</div>
-              <div class="text-[11px] text-slate-400 truncate max-w-[120px]">${escapeHtml(ev.model || '-')}</div>
-            </td>
-            <td class="py-3 px-4 text-center font-bold text-slate-800">
-              ${ev.quantity}
-            </td>
-            <td class="py-3 px-4 text-right font-bold text-slate-900 whitespace-nowrap">
-              Rs. ${Number(ev.price).toLocaleString()}
-            </td>
-            <td class="py-3 px-4 hidden sm:table-cell text-slate-600 whitespace-nowrap">
-              <span class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-                <i data-lucide="user" class="w-3 h-3 text-slate-400"></i> ${escapeHtml(ev.user || 'Admin')}
-              </span>
-            </td>
-            <td class="py-3 px-4 text-right whitespace-nowrap">
-              <button
-                onclick="openDetailDrawer('${ev.itemKey}')"
-                class="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                title="View Item Details"
-              >
-                <i data-lucide="eye" class="w-4 h-4"></i>
-              </button>
-            </td>
-          </tr>
-        `;
-      });
-
-      tbody.innerHTML = html;
-    }
-
-    function renderActivityPagination() {
-      const total = filteredActivityEvents.length;
-      const totalPages = Math.ceil(total / activityPageSize) || 1;
-      if (activityCurrentPage > totalPages) activityCurrentPage = totalPages;
-
-      const start = total === 0 ? 0 : (activityCurrentPage - 1) * activityPageSize + 1;
-      const end = Math.min(activityCurrentPage * activityPageSize, total);
-
-      const elStart = document.getElementById('activityPagStart');
-      const elEnd = document.getElementById('activityPagEnd');
-      const elTotal = document.getElementById('activityPagTotal');
-      const elCurrent = document.getElementById('activityCurrentPage');
-      const elPages = document.getElementById('activityTotalPages');
-      const prevBtn = document.getElementById('activityPrevBtn');
-      const nextBtn = document.getElementById('activityNextBtn');
-
-      if (elStart) elStart.textContent = start.toString();
-      if (elEnd) elEnd.textContent = end.toString();
-      if (elTotal) elTotal.textContent = total.toString();
-      if (elCurrent) elCurrent.textContent = activityCurrentPage.toString();
-      if (elPages) elPages.textContent = totalPages.toString();
-
-      if (prevBtn) prevBtn.disabled = activityCurrentPage <= 1;
-      if (nextBtn) nextBtn.disabled = activityCurrentPage >= totalPages;
-    }
-
-    function changeActivityPage(direction) {
-      const total = filteredActivityEvents.length;
-      const totalPages = Math.ceil(total / activityPageSize) || 1;
-      const newPage = activityCurrentPage + direction;
-      if (newPage >= 1 && newPage <= totalPages) {
-        activityCurrentPage = newPage;
-        renderActivityDetailedTable();
-        renderActivityPagination();
-        lucide.createIcons();
       }
     }
 
@@ -4832,10 +5452,20 @@
     window.addEventListener('keydown', (e) => {
       // Escape closes open modals and drawers
       if (e.key === 'Escape') {
+        const lightbox = document.getElementById('lightboxModal');
+        if (lightbox && !lightbox.classList.contains('hidden')) {
+          closeLightbox();
+          return;
+        }
+        const drawer = document.getElementById('detailDrawer');
+        if (drawer && !drawer.classList.contains('hidden')) {
+          closeDetailDrawer();
+          return;
+        }
+        closeDeleteModal();
+        closeDateItemsModal();
         closeAddModal();
         closeEditModal();
-        closeDetailDrawer();
-        closeLightbox();
         return;
       }
 
@@ -4848,11 +5478,15 @@
       const editModal = document.getElementById('editModal');
       const drawer = document.getElementById('detailDrawer');
       const lightbox = document.getElementById('lightboxModal');
+      const dateItemsModal = document.getElementById('dateItemsModal');
+      const deleteModal = document.getElementById('deleteModal');
       const addModalOpen = addModal && !addModal.classList.contains('hidden');
       const editModalOpen = editModal && !editModal.classList.contains('hidden');
       const drawerOpen = drawer && !drawer.classList.contains('hidden');
       const lightboxOpen = lightbox && !lightbox.classList.contains('hidden');
-      if (addModalOpen || editModalOpen || drawerOpen || lightboxOpen) return;
+      const dateItemsModalOpen = dateItemsModal && !dateItemsModal.classList.contains('hidden');
+      const deleteModalOpen = deleteModal && !deleteModal.classList.contains('hidden');
+      if (addModalOpen || editModalOpen || drawerOpen || lightboxOpen || dateItemsModalOpen || deleteModalOpen) return;
 
       if (e.key === 'ArrowLeft') {
         goToPage(currentPage - 1);

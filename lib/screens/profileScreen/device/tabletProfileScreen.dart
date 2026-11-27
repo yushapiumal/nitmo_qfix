@@ -1,15 +1,10 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:localstorage/localstorage.dart';
 
-import 'package:octo_image/octo_image.dart';
 import 'package:provider/provider.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/DesignConfig.dart';
-import 'package:qfix_nitmo_new/helper/StringsRes.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/provider/locale_provider.dart';
 import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
@@ -17,7 +12,7 @@ import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
 
 
 class TabletProfileScreen extends StatefulWidget {
-  const TabletProfileScreen({Key? key}) : super(key: key);
+  const TabletProfileScreen({super.key});
 
   @override
   State<TabletProfileScreen> createState() => _TabletProfileScreenState();
@@ -325,8 +320,6 @@ class _TabletProfileScreenState extends State<TabletProfileScreen>
 
   Widget langPicker() {
     final provider = Provider.of<LocaleProvider>(context);
-    final locale = provider.locale ?? const Locale('en');
-
     var selectedLang = storage.getItem('lang');
 
     return Container(
@@ -350,7 +343,7 @@ class _TabletProfileScreenState extends State<TabletProfileScreen>
                   borderRadius: BorderRadius.circular(20), // <-- Radius
                 ),
               ),
-              child: Text(
+              child: const Text(
                 'EN',
                 style: TextStyle(color: Colors.black),
               ),
@@ -368,7 +361,7 @@ class _TabletProfileScreenState extends State<TabletProfileScreen>
                   borderRadius: BorderRadius.circular(20), // <-- Radius
                 ),
               ),
-              child: Text(
+              child: const Text(
                 'සිං',
                 style: TextStyle(color: Colors.black),
               ),
@@ -386,7 +379,7 @@ class _TabletProfileScreenState extends State<TabletProfileScreen>
                   borderRadius: BorderRadius.circular(20), // <-- Radius
                 ),
               ),
-              child: Text(
+              child: const Text(
                 'தமிழ்',
                 style: TextStyle(color: Colors.black),
               ),

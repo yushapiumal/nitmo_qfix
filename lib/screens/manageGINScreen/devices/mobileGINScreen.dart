@@ -1,9 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
@@ -11,15 +8,11 @@ import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 //import 'package:qfix_nitmo_new/helper/QRScanner.dart';
 //import 'package:qfix_nitmo_new/model/TaskModel.dart';
 import 'package:qfix_nitmo_new/screens/manageStoreScreen/checkStoreScreen.dart';
-import 'package:qfix_nitmo_new/widgets/widgets.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/screens/manageGINScreen/ginScanner/ginScanner.dart';
-import 'package:qfix_nitmo_new/helper/QRScanner.dart';
-
-import 'package:qfix_nitmo_new/helper/vibration_helper.dart';
 
 class MobileGINScreen extends StatefulWidget {
-  const MobileGINScreen({Key? key}) : super(key: key);
+  const MobileGINScreen({super.key});
 
   @override
   State<MobileGINScreen> createState() => _MobileGINScreenState();
@@ -37,14 +30,12 @@ class _MobileGINScreenState extends State<MobileGINScreen>
   List<TaskModelG> ginList = [];
   List<TaskModelG> grnList = [];
   final APIService apiService = APIService();
-  late Future<Map<String, List<TaskModelG>>> _notesFuture;
   TaskModelG? _selectedTask;
   late Future<List<TaskModelG>> futureTasks;
   String? _currentItemName;
   bool saveBtnDisable = false;
   bool _isConfirmed = false;
   final Map<int, String> _selectedAmounts = {}; // Store selected amounts
-  final Map<int, double> _enteredAmounts = {};
 
   @override
   void initState() {
@@ -118,40 +109,6 @@ class _MobileGINScreenState extends State<MobileGINScreen>
       ginCodeController.clear();
       _itemControllers.clear();
       _selectedAmounts.clear();
-    });
-  }
-
-  Widget _buildListSection(String title, List<TaskModelG> items) {
-    if (items.isEmpty) {
-      return const Center(child: Text("No tasks available"));
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(10),
-          child: Text(title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        ),
-        ListView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: items.length,
-          itemBuilder: (context, index) {
-            return ListTile(
-              title: Text(items[index].description),
-              subtitle: Text("Type: ${items[index].type}"),
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  void _validateGINCode(String taskNo) {
-    setState(() {
-      _validateGIN = !taskNo.startsWith('GIN');
     });
   }
 
@@ -577,52 +534,6 @@ class _MobileGINScreenState extends State<MobileGINScreen>
           ],
         );
       },
-    );
-  }
-
-  void _showGRNconfirmation(BuildContext context, TaskModelG selectedTask) {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: const Text('Confirm Selection'),
-          content: Text('You selected GIN: ${selectedTask.taskNo}'),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                setState(() {
-                  _isConfirmed = true;
-                });
-                VibrationHelper.triggerVibration();
-                formReset();
-                Navigator.of(context).pop();
-                _showSuccessMessage(context);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.blue.shade700,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Confirm'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  void _showSuccessMessage(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('GIN update successful!'),
-        backgroundColor: Colors.green,
-        duration: Duration(seconds: 2),
-      ),
     );
   }
 

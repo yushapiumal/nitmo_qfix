@@ -8,8 +8,7 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 class DetailScreen extends StatefulWidget {
   static String routeName = "/start";
   const DetailScreen(
-      {Key? key, required this.taskData, required this.markUpdateTask})
-      : super(key: key);
+      {super.key, required this.taskData, required this.markUpdateTask});
 
   final taskData;
   final markUpdateTask;

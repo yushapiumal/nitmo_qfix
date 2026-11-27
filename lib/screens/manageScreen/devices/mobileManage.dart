@@ -1,17 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter_speed_dial/flutter_speed_dial.dart';
-import 'package:flutter_time_picker_spinner/flutter_time_picker_spinner.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:localstorage/localstorage.dart';
-import 'package:location/location.dart' as loc;
-import 'package:qfix_nitmo_new/Constant/SmartKitColor.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/DesignConfig.dart';
@@ -24,13 +18,9 @@ import 'package:qfix_nitmo_new/screens/trackingScreen/trackingScreen.dart';
 import 'package:qfix_nitmo_new/screens/updateScreen/updateScreen.dart';
 import 'package:qfix_nitmo_new/screens/workScreen/devices/mobileWork.dart';
 import 'package:qfix_nitmo_new/screens/workScreen/workScreen.dart';
-import 'package:geolocator/geolocator.dart' as geo;
-import 'package:signature/signature.dart';
-import 'package:syncfusion_flutter_calendar/calendar.dart';
 
 class MobileManage extends StatefulWidget {
-  const MobileManage({Key? key, required this.taskData, required this.markUpdateTask})
-      : super(key: key);
+  const MobileManage({super.key, required this.taskData, required this.markUpdateTask});
   final markUpdateTask;
   final taskData;
   @override
@@ -45,10 +35,8 @@ class _MobileManageState extends State<MobileManage> {
   ChoiceChip? choiceChip;
   late List<Widget> fragments;
   bool updateStatus = false;
-  String? _currentAddress;
   Position? _currentPosition;
   bool isPendingEnabled = false;
-  int? id;
 
   @override
   void initState() {

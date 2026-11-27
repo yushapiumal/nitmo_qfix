@@ -7,13 +7,13 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 
 class LoginScreen extends StatelessWidget {
   static String routeName = "/login";
-  const LoginScreen({Key? key}) : super(key: key);
+  const LoginScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return ResponsiveLayout(
+    return const ResponsiveLayout(
       mobileBody: MobileLogin(),
-      tabletBody: const TabletLogin(),
+      tabletBody: TabletLogin(),
     );
   }
 }

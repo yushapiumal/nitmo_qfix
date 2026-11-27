@@ -2,9 +2,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
@@ -14,7 +11,7 @@ import 'package:qfix_nitmo_new/widgets/widgets.dart';
 
 
 class MobileNewCsr extends StatefulWidget {
-  const MobileNewCsr({Key? key}) : super(key: key);
+  const MobileNewCsr({super.key});
 
   @override
   State<MobileNewCsr> createState() => _MobileNewCsrState();

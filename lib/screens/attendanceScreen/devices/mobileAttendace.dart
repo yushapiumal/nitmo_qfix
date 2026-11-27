@@ -1,7 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:intl/intl.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
@@ -12,7 +9,7 @@ import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 
 
 class MobileAttendance extends StatefulWidget {
-  const MobileAttendance({Key? key}) : super(key: key);
+  const MobileAttendance({super.key});
 
   @override
   State<MobileAttendance> createState() => _MobileAttendanceState();
@@ -100,13 +97,13 @@ class _MobileAttendanceState extends State<MobileAttendance>
                   margin: EdgeInsets.only(
                       left: MediaQuery.of(context).size.width * .1,
                       right: MediaQuery.of(context).size.width * .1),
-                  decoration: BoxDecoration(
+                  decoration: const BoxDecoration(
                     color: ColorsRes.white,
-                    borderRadius: const BorderRadius.all(Radius.circular(15)),
+                    borderRadius: BorderRadius.all(Radius.circular(15)),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color.fromARGB(41, 0, 0, 0),
-                        offset: const Offset(2, 5),
+                        color: Color.fromARGB(41, 0, 0, 0),
+                        offset: Offset(2, 5),
                         blurRadius: 10.0,
                         spreadRadius: 0,
                       )

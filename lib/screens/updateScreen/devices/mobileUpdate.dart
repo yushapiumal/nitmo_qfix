@@ -1,8 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/cupertino.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localstorage/localstorage.dart';
@@ -17,7 +13,7 @@ import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 
 
 class MobileUpdate extends StatefulWidget {
- const MobileUpdate({Key? key, this.markUpdateTask , this.taskData}) : super(key: key);
+ const MobileUpdate({super.key, this.markUpdateTask , this.taskData});
   final markUpdateTask;
   final taskData;
 
@@ -32,8 +28,6 @@ class _MobileUpdateState extends State<MobileUpdate> {
   APIService apiService = APIService();
   late List<Widget> fragments;
   bool updateStatus = false;
-  String? _currentAddress;
-  Position? _currentPosition;
 
   List<Color> colors = List.generate(6, (index) =>ColorsRes.secondaryButton);
   List reasons = [
@@ -107,7 +101,7 @@ class _MobileUpdateState extends State<MobileUpdate> {
             Navigator.of(context).pop(); 
 
               var selectedReason = reasons[index];
-              var submit = await widget.markUpdateTask!('pending', selectedReason, false);
+              await widget.markUpdateTask!('pending', selectedReason, false);
         
         
           },

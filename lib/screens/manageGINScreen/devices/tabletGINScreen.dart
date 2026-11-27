@@ -1,17 +1,13 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/QRScanner.dart';
 import 'package:qfix_nitmo_new/screens/manageStoreScreen/checkStoreScreen.dart';
-import 'package:qfix_nitmo_new/widgets/widgets.dart';
 
 class TabletGINScreen extends StatefulWidget {
-  const TabletGINScreen({Key? key}) : super(key: key);
+  const TabletGINScreen({super.key});
 
   @override
   State<TabletGINScreen> createState() => _TabletGINScreenState();

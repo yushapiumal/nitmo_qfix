@@ -135,23 +135,14 @@ abstract class SlideToDismissDelegate {
 /// The further slide action will grow faster than the other ones.
 class SlideToDismissDrawerDelegate extends SlideToDismissDelegate {
   const SlideToDismissDrawerDelegate({
-    Map<SlideActionType, double> dismissThresholds =
-        const <SlideActionType, double>{},
-    VoidCallback? onResize,
-    DismissSlideActionCallback? onDismissed,
-    Duration resizeDuration = _kResizeDuration,
-    double crossAxisEndOffset = 0.0,
-    SlideActionWillBeDismissed? onWillDismiss,
-    bool closeOnCanceled = false,
-  }) : super(
-          dismissThresholds: dismissThresholds,
-          onResize: onResize,
-          onDismissed: onDismissed,
-          resizeDuration: resizeDuration,
-          crossAxisEndOffset: crossAxisEndOffset,
-          onWillDismiss: onWillDismiss,
-          closeOnCanceled: closeOnCanceled,
-        );
+    super.dismissThresholds,
+    super.onResize,
+    super.onDismissed,
+    super.resizeDuration,
+    super.crossAxisEndOffset,
+    super.onWillDismiss,
+    super.closeOnCanceled,
+  });
 
   @override
   Widget buildActionsWhileDismissing(
@@ -390,8 +381,8 @@ abstract class SlidableDelegate {
 
 abstract class SlidableStackDelegate extends SlidableDelegate {
   const SlidableStackDelegate({
-    double? fastThreshold,
-  }) : super(fastThreshold: fastThreshold);
+    super.fastThreshold,
+  });
 
   @override
   Widget buildActions(BuildContext context, SlidableDelegateContext ctx) {
@@ -426,10 +417,8 @@ abstract class SlidableStackDelegate extends SlidableDelegate {
 /// A delegate that creates slide actions which stretch while the item is sliding.
 class SlidableStrechDelegate extends SlidableStackDelegate {
   const SlidableStrechDelegate({
-    double? fastThreshold,
-  }) : super(
-          fastThreshold: fastThreshold,
-        );
+    super.fastThreshold,
+  });
 
   @override
   Widget buildStackActions(BuildContext context, SlidableDelegateContext ctx) {
@@ -468,10 +457,8 @@ class SlidableStrechDelegate extends SlidableStackDelegate {
 /// A delegate that creates slide actions which stay behind the item while it's sliding.
 class SlidableBehindDelegate extends SlidableStackDelegate {
   const SlidableBehindDelegate({
-    double? fastThreshold,
-  }) : super(
-          fastThreshold: fastThreshold,
-        );
+    super.fastThreshold,
+  });
 
   @override
   Widget buildStackActions(BuildContext context, SlidableDelegateContext ctx) {
@@ -501,10 +488,8 @@ class SlidableBehindDelegate extends SlidableStackDelegate {
 /// A delegate that creates slide actions which follow the item while it's sliding.
 class SlidableScrollDelegate extends SlidableStackDelegate {
   const SlidableScrollDelegate({
-    double? fastThreshold,
-  }) : super(
-          fastThreshold: fastThreshold,
-        );
+    super.fastThreshold,
+  });
 
   @override
   Widget buildStackActions(BuildContext context, SlidableDelegateContext ctx) {
@@ -545,10 +530,8 @@ class SlidableScrollDelegate extends SlidableStackDelegate {
 /// A delegate that creates slide actions which animate like drawers while the item is sliding.
 class SlidableDrawerDelegate extends SlidableStackDelegate {
   const SlidableDrawerDelegate({
-    double? fastThreshold,
-  }) : super(
-          fastThreshold: fastThreshold,
-        );
+    super.fastThreshold,
+  });
 
   @override
   Widget buildStackActions(BuildContext context, SlidableDelegateContext ctx) {
@@ -705,7 +688,7 @@ class Slidable extends StatefulWidget {
   /// state of the dismissed item. Using keys causes the widgets to sync
   /// according to their keys and avoids this pitfall.
   const Slidable.builder({
-    Key? key,
+    super.key,
     required this.child,
     required this.delegate,
     this.actionDelegate,
@@ -718,8 +701,7 @@ class Slidable extends StatefulWidget {
     this.enabled = true,
     this.slideToDismissDelegate,
     this.controller,
-  })  : assert(direction != null),
-        assert(
+  })  : assert(
             showAllActionsThreshold >= .0 &&
                 showAllActionsThreshold <= 1.0,
             'showAllActionsThreshold must be between 0.0 and 1.0'),
@@ -728,8 +710,7 @@ class Slidable extends StatefulWidget {
                 actionExtentRatio <= 1.0,
             'actionExtentRatio must be between 0.0 and 1.0'),
         assert(slideToDismissDelegate == null || key != null,
-            'a key must be provided if slideToDismissDelegate is set'),
-        super(key: key);
+            'a key must be provided if slideToDismissDelegate is set');
 
   /// The widget below this widget in the tree.
   final Widget child;
@@ -1086,7 +1067,7 @@ class SlidableState extends State<Slidable>
     assert(_sizePriorToCollapse == null);
     final SlideToDismissDelegate slideToDismissDelegate =
         widget.slideToDismissDelegate!;
-    _resizeController = new AnimationController(
+    _resizeController = AnimationController(
         duration: slideToDismissDelegate.resizeDuration, vsync: this)
       ..addListener(_handleResizeProgressChanged)
       ..addStatusListener((AnimationStatus status) => updateKeepAlive());
@@ -1094,8 +1075,8 @@ class SlidableState extends State<Slidable>
     setState(() {
       _renderingMode = SlidableRenderingMode.resize;
       _sizePriorToCollapse = context.size;
-      _resizeAnimation = new Tween<double>(begin: 1.0, end: 0.0).animate(
-          new CurvedAnimation(
+      _resizeAnimation = Tween<double>(begin: 1.0, end: 0.0).animate(
+          CurvedAnimation(
               parent: _resizeController!, curve: _kResizeTimeCurve));
     });
     }

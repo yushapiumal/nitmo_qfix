@@ -12,7 +12,6 @@ import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:qfix_nitmo_new/screens/addNewItemScreen/cropImageScreen.dart';
 import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
 import 'package:qfix_nitmo_new/helper/image_compress_helper.dart';
@@ -27,11 +26,11 @@ class TabletNewItemScreen extends StatefulWidget {
   final bool isClone;
 
   const TabletNewItemScreen({
-    Key? key,
+    super.key,
     this.itemToEdit,
     this.editKey,
     this.isClone = false,
-  }) : super(key: key);
+  });
 
   @override
   State<TabletNewItemScreen> createState() => _TabletNewItemScreenState();
@@ -731,10 +730,10 @@ class _TabletNewItemScreenState extends State<TabletNewItemScreen>
                         ),
                       ],
                     )
-                  : Center(
+                  : const Center(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
-                        children: const [
+                        children: [
                           Icon(Icons.camera_alt_outlined,
                               size: 42, color: Colors.black54),
                           SizedBox(height: 6),

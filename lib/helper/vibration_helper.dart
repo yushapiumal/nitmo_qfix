@@ -25,12 +25,12 @@ class CameraPauseIcon extends StatefulWidget {
   final dynamic cameraController;
 
   const CameraPauseIcon({
-    Key? key,
+    super.key,
     required this.storeTemplate,
     required this.onPause,
     required this.onResume,
     required this.cameraController,
-  }) : super(key: key);
+  });
 
   @override
   _CameraPauseIconState createState() => _CameraPauseIconState();
@@ -82,8 +82,7 @@ class _CameraPauseIconState extends State<CameraPauseIcon> {
 class FlipCameraButton extends StatefulWidget {
   final dynamic flipcameraController;
 
-  const FlipCameraButton({Key? key, required this.flipcameraController})
-      : super(key: key);
+  const FlipCameraButton({super.key, required this.flipcameraController});
 
   @override
   _FlipCameraButtonState createState() => _FlipCameraButtonState();
@@ -114,8 +113,7 @@ class _FlipCameraButtonState extends State<FlipCameraButton> {
 class FlashToggleButton extends StatefulWidget {
   final dynamic flashcameraController;
 
-  const FlashToggleButton({Key? key, required this.flashcameraController})
-      : super(key: key);
+  const FlashToggleButton({super.key, required this.flashcameraController});
 
   @override
   _FlashToggleButtonState createState() => _FlashToggleButtonState();

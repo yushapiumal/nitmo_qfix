@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/framework.dart';
 
 class TabletQRScanScreen extends StatefulWidget {
-  const TabletQRScanScreen({Key? key}) : super(key: key);
+  const TabletQRScanScreen({super.key});
 
   @override
   State<TabletQRScanScreen> createState() => _TabletQRScanScreenState();

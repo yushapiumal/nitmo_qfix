@@ -8,8 +8,7 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 class PartsScreen extends StatefulWidget {
   static String routeName = "/parts";
 
-  const PartsScreen({Key? key, required this.taskData, this.markUpdateTask})
-      : super(key: key);
+  const PartsScreen({super.key, required this.taskData, this.markUpdateTask});
   final taskData;
   final markUpdateTask;
   @override

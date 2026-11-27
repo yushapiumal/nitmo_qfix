@@ -7,7 +7,7 @@ import 'package:qfix_nitmo_new/screens/CreateQuatationScreen/devices/mobileCreat
 
 
 class MobileQuotationOrInvoice extends StatefulWidget {
-  const MobileQuotationOrInvoice({Key? key}) : super(key: key);
+  const MobileQuotationOrInvoice({super.key});
 
   @override
   State<MobileQuotationOrInvoice> createState() => _MobileQuotationOrInvoiceState();

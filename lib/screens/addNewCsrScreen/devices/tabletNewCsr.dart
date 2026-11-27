@@ -2,9 +2,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
@@ -12,7 +9,7 @@ import 'package:qfix_nitmo_new/widgets/widgets.dart';
 
 
 class TabletNewCsr extends StatefulWidget {
-  const TabletNewCsr({Key? key}) : super(key: key);
+  const TabletNewCsr({super.key});
 
   @override
   State<TabletNewCsr> createState() => _TabletNewCsrState();
@@ -234,7 +231,7 @@ class _TabletNewCsrState extends State<TabletNewCsr>
               ),
               TextSpan(
                 text: btnDisable ? "Wait..." : "Add New CSR",
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 17,
                   color: Colors.black,
                   fontWeight: FontWeight.bold,
@@ -259,7 +256,7 @@ class _TabletNewCsrState extends State<TabletNewCsr>
           }
         },
         child: RichText(
-          text: TextSpan(
+          text: const TextSpan(
             children: [
               WidgetSpan(
                 child: Icon(
@@ -309,7 +306,7 @@ class _TabletNewCsrState extends State<TabletNewCsr>
           }
         },
         child: RichText(
-          text: TextSpan(
+          text: const TextSpan(
             children: [
               WidgetSpan(
                 child: Icon(

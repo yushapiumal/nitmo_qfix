@@ -6,7 +6,7 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 
 class CreateDoqument extends StatefulWidget {
   static String routeName = "/CreateDoqument";
-  const CreateDoqument({Key? key}) : super(key: key);
+  const CreateDoqument({super.key});
 
   @override
   State<CreateDoqument> createState() => _CreateDoqumentState();

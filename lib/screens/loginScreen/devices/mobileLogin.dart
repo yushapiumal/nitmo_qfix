@@ -1,20 +1,17 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localstorage/localstorage.dart';
-import 'package:octo_image/octo_image.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
-import 'package:qfix_nitmo_new/helper/StringsRes.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/screens/homeScreen/homeScreen.dart';
 import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
 
 
 class MobileLogin extends StatefulWidget {
-  const MobileLogin({Key? key}) : super(key: key);
+  const MobileLogin({super.key});
 
   // const MobileLogin({Key? key}) : super(key: key);
 
@@ -35,7 +32,6 @@ class _MobileLoginState extends State<MobileLogin>
   bool _validate = false;
   String errorMsg = "";
   APIService apiServer = APIService();
-  String? _deviceId;
   bool loader = false;
   @override
   void initState() {
@@ -387,10 +383,10 @@ class _MobileLoginState extends State<MobileLogin>
                             children: [
                               loader
                                   ? Container(
-                                      child: Center(
+                                      child: const Center(
                                         child: CircularProgressIndicator(
                                           valueColor:
-                                              const AlwaysStoppedAnimation<Color>(
+                                              AlwaysStoppedAnimation<Color>(
                                                   Colors.blue),
                                         ),
                                       ),

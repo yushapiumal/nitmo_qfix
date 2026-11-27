@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:barcode/barcode.dart' as bc;
 import 'package:pdf/pdf.dart';
@@ -321,7 +320,7 @@ class BarcodePrinterHelper {
     final int storeH = includeStoreName && storeName.isNotEmpty ? 20 : 0;
     final int itemH = itemLines.isNotEmpty ? (itemLines.length * 22) : 0;
     final int barcodeH = barcodeHeight;
-    final int skuTextH = 20; // Explicit SKU printed below barcode
+    const int skuTextH = 20; // Explicit SKU printed below barcode
     final int priceH = (includePrice && formattedPrice.isNotEmpty) ? 26 : 0;
 
     final int contentHeight = storeH + itemH + barcodeH + skuTextH + priceH;
@@ -869,7 +868,6 @@ class _BarcodePrintBottomSheet extends StatefulWidget {
   final String location;
 
   const _BarcodePrintBottomSheet({
-    Key? key,
     required this.data,
     this.itemKey,
     required this.initialCount,
@@ -879,7 +877,7 @@ class _BarcodePrintBottomSheet extends StatefulWidget {
     required this.model,
     required this.category,
     required this.location,
-  }) : super(key: key);
+  });
 
   @override
   State<_BarcodePrintBottomSheet> createState() => _BarcodePrintBottomSheetState();
@@ -898,7 +896,6 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
   bool _isStickerLabel = BarcodePrinterHelper.savedIsStickerLabel;
 
   // Cable / USB system printer state
-  List<Printer> _cablePrinters = [];
   Printer? _selectedCablePrinter;
   bool _isLoadingCablePrinters = false;
   bool _isCheckingUsb = false;
@@ -1029,7 +1026,6 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
 
       if (mounted) {
         setState(() {
-          _cablePrinters = printers;
           _selectedCablePrinter = matched;
           _isLoadingCablePrinters = false;
         });
@@ -1038,7 +1034,6 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
       debugPrint("Cable printers init: $e");
       if (mounted) {
         setState(() {
-          _cablePrinters = [];
           _selectedCablePrinter = null;
           _isLoadingCablePrinters = false;
         });
@@ -1117,26 +1112,6 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
     }
     if (_selectedCablePrinter != null) {
       BarcodePrinterHelper.savedCablePrinter = _selectedCablePrinter;
-    }
-  }
-
-  Future<void> _openBluetoothSettings() async {
-    try {
-      await _bluetooth.openSettings;
-    } catch (e) {
-      debugPrint("Could not open Bluetooth settings via plugin: $e");
-      if (mounted) {
-        setState(() {
-          _inlineErrorMessage = "Please open your phone's Settings > Bluetooth to pair your printer, then tap Scan.";
-        });
-        Fluttertoast.showToast(
-          msg: "Open Settings > Bluetooth to pair printer, then tap Scan.",
-          toastLength: Toast.LENGTH_LONG,
-          gravity: ToastGravity.BOTTOM,
-          backgroundColor: Colors.indigo.shade900,
-          textColor: Colors.white,
-        );
-      }
     }
   }
 
@@ -1399,67 +1374,6 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
         });
         Fluttertoast.showToast(
           msg: "Cable print failed. Verify USB connection.",
-          toastLength: Toast.LENGTH_LONG,
-          gravity: ToastGravity.BOTTOM,
-          backgroundColor: Colors.red.shade800,
-          textColor: Colors.white,
-        );
-      }
-    }
-  }
-
-  Future<void> _handleRawBtTsplPrint() async {
-    if (_isPrinting) return;
-
-    setState(() {
-      _isPrinting = true;
-      _inlineErrorMessage = null;
-    });
-    _persistPrinter();
-
-    try {
-      final success = await BarcodePrinterHelper.printViaRawBtTspl(
-        barcodeValue: widget.barcodeValue,
-        itemName: widget.itemName,
-        price: widget.price,
-        copies: _copies,
-        labelSize: _selectedLabelSize,
-        includeStoreName: true,
-        includePrice: true,
-        includeItemName: true,
-      );
-
-      if (mounted) {
-        setState(() => _isPrinting = false);
-        if (success) {
-          Fluttertoast.showToast(
-            msg: "Sent $_copies TSPL sticker${_copies > 1 ? 's' : ''} to RawBT!",
-            toastLength: Toast.LENGTH_SHORT,
-            gravity: ToastGravity.BOTTOM,
-            backgroundColor: Colors.green.shade800,
-            textColor: Colors.white,
-          );
-        } else {
-          setState(() {
-            _inlineErrorMessage =
-                "ℹ️ RawBT opened for sticker printing.\n\n"
-                "• In RawBT, ensure your USB printer is selected.\n"
-                "• If RawBT is not installed, install it from Google Play Store.";
-          });
-        }
-      }
-    } catch (e) {
-      debugPrint("RawBT TSPL print catch: $e");
-      if (mounted) {
-        setState(() {
-          _isPrinting = false;
-          _inlineErrorMessage =
-              "⚠️ Could not print stickers.\n\n"
-              "• Please check your printer cable and power.\n"
-              "• Ensure printer has sticker labels loaded.";
-        });
-        Fluttertoast.showToast(
-          msg: "Print failed. Please check printer connection.",
           toastLength: Toast.LENGTH_LONG,
           gravity: ToastGravity.BOTTOM,
           backgroundColor: Colors.red.shade800,

@@ -1,10 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/animation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
@@ -12,7 +8,7 @@ import 'package:qfix_nitmo_new/screens/homeScreen/homeScreen.dart';
 
 
 class MobileNotification extends StatefulWidget {
-  const MobileNotification({Key? key}) : super(key: key);
+  const MobileNotification({super.key});
 
   @override
   State<MobileNotification> createState() => _MobileNotificationState();
@@ -97,9 +93,9 @@ class _MobileNotificationState extends State<MobileNotification>
                           padding: EdgeInsets.symmetric(
                             vertical: MediaQuery.of(context).size.height / 2.5,
                           ),
-                          child: Center(
+                          child: const Center(
                             child: CircularProgressIndicator(
-                              valueColor: const AlwaysStoppedAnimation<Color>(
+                              valueColor: AlwaysStoppedAnimation<Color>(
                                 Colors.blue,
                               ),
                             ),
@@ -134,7 +130,7 @@ class _MobileNotificationState extends State<MobileNotification>
                       height: 40,
                       child: CircleAvatar(
                         backgroundColor: ColorsRes.secondaryButton,
-                        child: Icon(
+                        child: const Icon(
                           Icons.notifications_none,
                           color: Colors.black,
                         ),

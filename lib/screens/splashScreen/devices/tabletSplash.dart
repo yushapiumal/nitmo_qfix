@@ -4,13 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
-import 'package:qfix_nitmo_new/api/geoShare.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/screens/homeScreen/homeScreen.dart';
 import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
 
 class TabletSplash extends StatefulWidget {
-  const TabletSplash({Key? key}) : super(key: key);
+  const TabletSplash({super.key});
 
   @override
   State<TabletSplash> createState() => _TabletSplashState();

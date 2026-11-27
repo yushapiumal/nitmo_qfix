@@ -7,7 +7,7 @@ import 'devices/tableHome.dart';
 class HomeScreen extends StatefulWidget {
   static String routeName = "/home";
 
-  const HomeScreen({Key? key, required this.markUpdateTask}) : super(key: key);
+  const HomeScreen({super.key, required this.markUpdateTask});
   final  markUpdateTask;
 
 

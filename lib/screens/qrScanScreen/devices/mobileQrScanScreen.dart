@@ -1,14 +1,12 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 
 
 
 class MobileQRScanScreen extends StatefulWidget {
-  const MobileQRScanScreen({Key? key}) : super(key: key);
+  const MobileQRScanScreen({super.key});
 
   @override
   State<MobileQRScanScreen> createState() => _MobileQRScanScreenState();

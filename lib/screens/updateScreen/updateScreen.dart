@@ -8,8 +8,7 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 class UpdateScreen extends StatefulWidget {
   static String routeName = "/pending";
 
-  const UpdateScreen({Key? key, required this.taskData, this.markUpdateTask})
-      : super(key: key);
+  const UpdateScreen({super.key, required this.taskData, this.markUpdateTask});
   final taskData;
   final markUpdateTask;
   @override

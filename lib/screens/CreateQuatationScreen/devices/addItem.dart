@@ -13,7 +13,7 @@ class AddItemPage extends StatefulWidget {
   final SelectedItem? selectedItem;
 
   const AddItemPage({
-    Key? key,
+    super.key,
     required this.availableItems,
     required this.selectedGroup,
     required this.selectedPriceType,
@@ -22,7 +22,7 @@ class AddItemPage extends StatefulWidget {
     required this.onSerialNumberTap,
     required this.fetchSerialNumbers,
     this.selectedItem,
-  }) : super(key: key);
+  });
 
   @override
   _AddItemPageState createState() => _AddItemPageState();

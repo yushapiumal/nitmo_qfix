@@ -1,18 +1,14 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/QRScanner.dart';
 import 'package:qfix_nitmo_new/helper/StringsRes.dart';
 import 'package:qfix_nitmo_new/screens/manageStoreScreen/checkStoreScreen.dart';
-import 'package:qfix_nitmo_new/widgets/widgets.dart';
 
 class TabletGRNScreen extends StatefulWidget {
-  const TabletGRNScreen({Key? key}) : super(key: key);
+  const TabletGRNScreen({super.key});
 
   @override
   State<TabletGRNScreen> createState() => _TabletGRNScreenState();
@@ -291,7 +287,7 @@ Widget showPRNField() {
           formSubmit();
         },
         color: ColorsRes.secondaryButton,
-        child: Row(
+        child: const Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(

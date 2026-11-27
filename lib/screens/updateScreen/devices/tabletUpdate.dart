@@ -1,8 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/cupertino.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localstorage/localstorage.dart';
@@ -10,9 +6,8 @@ import 'package:qfix_nitmo_new/api/apiService.dart';
 
 
 class TabletUpdate extends StatefulWidget {
-  TabletUpdate({Key? key, this.taskData,  this. markUpdateTask}) : super(key: key);
-  int? id;
-  final  markUpdateTask;
+  const TabletUpdate({super.key, this.taskData, this.markUpdateTask});
+  final markUpdateTask;
   final taskData;
   @override
   State<TabletUpdate> createState() => _TabletUpdateState();
@@ -25,8 +20,6 @@ class _TabletUpdateState extends State<TabletUpdate> {
   APIService apiService = APIService();
   late List<Widget> fragments;
   bool updateStatus = false;
-  String? _currentAddress;
-  Position? _currentPosition;
 
   List<Color> colors = List.generate(6, (index) => Colors.amber);
   List reasons = [
@@ -100,7 +93,7 @@ class _TabletUpdateState extends State<TabletUpdate> {
             Navigator.of(context).pop(); 
 
               var selectedReason = reasons[index];
-              var submit = await widget.markUpdateTask!('pending', selectedReason, false);
+              await widget.markUpdateTask!('pending', selectedReason, false);
         
         
           },

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -13,11 +12,11 @@ class QRScannerPage extends StatefulWidget {
   final VoidCallback? onReset;
   final String itemName;
   const QRScannerPage({
-    Key? key,
+    super.key,
     required this.ginCode,
     this.onReset,
     required this.itemName,
-  }) : super(key: key);
+  });
 
   @override
   State<QRScannerPage> createState() => _QRScannerPageState();
@@ -120,32 +119,6 @@ class _QRScannerPageState extends State<QRScannerPage> {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _flashOn() {
-    return IconButton(
-      color: Colors.red,
-      icon: Icon(flashOn ? Icons.flashlight_on : Icons.flashlight_off),
-      onPressed: () async {
-        await cameraController.toggleTorch();
-        setState(() {
-          flashOn = !flashOn;
-        });
-      },
-    );
-  }
-
-  Widget _flipCamera() {
-    return IconButton(
-      color: Colors.red,
-      icon: const Icon(Icons.flip_camera_ios),
-      onPressed: () async {
-        await cameraController.switchCamera();
-        setState(() {
-          flipCamera = !flipCamera;
-        });
-      },
     );
   }
 
@@ -401,31 +374,5 @@ class _QRScannerPageState extends State<QRScannerPage> {
         ],
       ),
     );
-  }
-
-  // Submit GIN data
-  Future<void> _submitGIN() async {
-    if (finalGINIssueList.length != cartList.length) {
-      apiService.showToast('Please enter amounts for all items');
-      return;
-    }
-    setState(() => saveBtnDisable = true);
-    List lineItems = finalGINIssueList.values
-        .map((val) => {'bin_number': val['scanId'], 'quantity': val['amount']})
-        .toList();
-
-    var data = {
-      'ref_type': 'GIN',
-      'ref_number': widget.ginCode,
-      'sid': '5555',
-      'line_items': jsonEncode(lineItems),
-    };
-
-    bool submit = await apiService.saveStoreLedger('receive', data);
-    if (submit) {
-      widget.onReset?.call();
-      Navigator.pop(context, amountController.text);
-    }
-    setState(() => saveBtnDisable = false);
   }
 }

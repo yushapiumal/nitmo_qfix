@@ -8,7 +8,7 @@ import 'devices/tabletSplash.dart';
 
 class SplashScreen extends StatelessWidget {
   static String routeName = "/splash";
-  const SplashScreen({Key? key}) : super(key: key);
+  const SplashScreen({super.key});
 
   @override
   Widget build(BuildContext context) {

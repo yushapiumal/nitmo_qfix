@@ -6,7 +6,7 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 
 class QuatationOrInvoice extends StatefulWidget {
   static String routeName = "/QuatationOrInvoice";
-  const QuatationOrInvoice({Key? key}) : super(key: key);
+  const QuatationOrInvoice({super.key});
 
   @override
   State<QuatationOrInvoice> createState() => _QuatationOrInvoiceState();
@@ -15,9 +15,9 @@ class QuatationOrInvoice extends StatefulWidget {
 class _QuatationOrInvoiceState extends State<QuatationOrInvoice> {
   @override
   Widget build(BuildContext context) {
-    return ResponsiveLayout(
+    return const ResponsiveLayout(
       mobileBody: MobileQuotationOrInvoice(),
-      tabletBody: const TabletQuotationOrInvoice(),
+      tabletBody: TabletQuotationOrInvoice(),
     );
   }
 }

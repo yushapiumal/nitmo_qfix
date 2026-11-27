@@ -1,12 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'dart:ui';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/screens/updateScreen/updateScreen.dart';
 import 'package:syncfusion_flutter_calendar/calendar.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_time_picker_spinner/flutter_time_picker_spinner.dart';
 import 'package:intl/intl.dart';
@@ -16,8 +14,7 @@ import 'package:signature/signature.dart';
 
 class MobileWork extends StatefulWidget {
   const MobileWork(
-      {Key? key, required this.markUpdateTask, required this.taskData})
-      : super(key: key);
+      {super.key, required this.markUpdateTask, required this.taskData});
   final markUpdateTask;
   final taskData;
   @override
@@ -61,12 +58,12 @@ class _MobileWorkState extends State<MobileWork> with TickerProviderStateMixin {
               // buttonComplete(),
               btnDisable
                   ? Container(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 90),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 90),
                         child: Center(
                           child: CircularProgressIndicator(
                             valueColor:
-                                const AlwaysStoppedAnimation<Color>(Colors.blue),
+                                AlwaysStoppedAnimation<Color>(Colors.blue),
                           ),
                         ),
                       ),
@@ -281,8 +278,7 @@ class _MobileWorkState extends State<MobileWork> with TickerProviderStateMixin {
 
 class ActivityModel extends StatefulWidget {
   const ActivityModel(
-      {Key? key, required this.titleText, this.type, this.markUpdateTask})
-      : super(key: key);
+      {super.key, required this.titleText, this.type, this.markUpdateTask});
   final titleText;
   final type;
   final markUpdateTask;

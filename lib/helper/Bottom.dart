@@ -1,15 +1,13 @@
-import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/StringsRes.dart';
 
 
 class MyBottomSheet extends StatefulWidget {
-  const MyBottomSheet({Key? key, 
+  const MyBottomSheet({super.key, 
    
     required this.closeCard,
     this.submitFromBottomCard,
@@ -18,7 +16,7 @@ class MyBottomSheet extends StatefulWidget {
     this.item,
     this.grnCode,
     this.index,
-  }) : super(key: key);
+  });
 
   final closeCard;
   final submitFromBottomCard;
@@ -48,43 +46,15 @@ class _MyBottomSheetState extends State<MyBottomSheet> {
     grn = widget.grn;
     grnCode = widget.grnCode;
     index = widget.index;
-
-    _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) => getTime());
   }
 
   @override
   void dispose() {
-    _timer.cancel();
-    super.dispose();
-    bool gin = false;
-    bool grn = false;
-    int grnCode;
-    int index;
-    List item;
     _validateAmount = false;
+    super.dispose();
   }
 
   APIService apiService = APIService();
-
-  late Timer _timer;
-  final DateTime now = DateTime.now();
-  String? _dateTime;
-  getTime() async {
-    String formattedDateTime = "";
-    String suffix = 'th';
-    final int digit = now.day % 10;
-    if ((digit > 0 && digit < 4) && (now.day < 11 || now.day > 13)) {
-      suffix = <String>['st', 'nd', 'rd'][digit - 1];
-    }
-
-    formattedDateTime = DateFormat("d'$suffix' MMM yyyy - kk:mm:ss")
-        .format(DateTime.now())
-        .toString();
-
-    setState(() {
-      _dateTime = formattedDateTime;
-    });
-  }
 
   String capitalize(String s) => s.toUpperCase();
   @override

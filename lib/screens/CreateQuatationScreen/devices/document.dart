@@ -16,7 +16,7 @@ class DocumentSettingsPage extends StatelessWidget {
   final Function(String?) onPriceTypeChanged;
 
   const DocumentSettingsPage({
-    Key? key,
+    super.key,
     required this.selectedOwner,
     required this.ownerTypes,
     required this.selectedGroup,
@@ -30,7 +30,7 @@ class DocumentSettingsPage extends StatelessWidget {
     required this.onGroupChanged,
     required this.onSalesPersonChanged,
     required this.onPriceTypeChanged,
-  }) : super(key: key);
+  });
 
   Widget _buildDropdown(BuildContext context, String label, String? value,
       List<String> items, Function(String?) onChanged) {
@@ -133,10 +133,10 @@ class CustomerInfoPage extends StatelessWidget {
   final TextEditingController descriptionController;
 
   const CustomerInfoPage({
-    Key? key,
+    super.key,
     required this.customerNameController,
     required this.descriptionController,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {

@@ -6,7 +6,7 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 
 class SiteScreen extends StatefulWidget {
   static String routeName = "/delay";
-  const SiteScreen({Key? key, required this.markUpdateTask}) : super(key: key);
+  const SiteScreen({super.key, required this.markUpdateTask});
   final markUpdateTask;
   @override
   State<SiteScreen> createState() => _SiteScreenState();

@@ -1,15 +1,9 @@
 import 'dart:async';
-import 'dart:math';
-import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:intl/intl.dart';
-import 'package:intl/date_symbol_data_local.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_switch/flutter_switch.dart';
 import 'package:localstorage/localstorage.dart';
 
-import 'package:octo_image/octo_image.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 
 import 'package:qfix_nitmo_new/api/apiService.dart';
@@ -24,7 +18,7 @@ import 'package:qfix_nitmo_new/model/TaskModel.dart';
 import 'package:qfix_nitmo_new/screens/manageScreen/manageScreen.dart';
 
 class TabletHome extends StatefulWidget {
-  const TabletHome({Key? key , required this.markUpdateTask}) : super(key: key);
+  const TabletHome({super.key , required this.markUpdateTask});
   final bool markUpdateTask;
 
   @override
@@ -33,11 +27,8 @@ class TabletHome extends StatefulWidget {
 
 class _TabletHomeState extends State<TabletHome> with TickerProviderStateMixin {
   String appName = "Q F I X";
-  int currentIndex = 0;
-  PageController? _controller;
   bool descTextShowFlag = false;
   TabController? _tabController;
-  int _activeIndex = 0;
   AnimationController? _animationController;
   final LocalStorage storage = LocalStorage('qfix');
   APIService apiService = APIService();
@@ -53,9 +44,7 @@ class _TabletHomeState extends State<TabletHome> with TickerProviderStateMixin {
   final ScrollController _scrollBottomBarController =
       ScrollController(); // set controller on scrolling
   bool isScrollingDown = false;
-  final bool _show = true;
   double bottomBarHeight = 75; // set bottom bar height
-  final double _bottomBarOffset = 0;
   String address = StringsRes.homeText;
   String title = "TASK";
   late Timer _timer;
@@ -71,13 +60,7 @@ class _TabletHomeState extends State<TabletHome> with TickerProviderStateMixin {
 
     _animationController = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 2000));
-    // _controller = PageController(initialPage: 0);
     _tabController = TabController(vsync: this, length: 4);
-    _tabController!.addListener(() {
-      setState(() {
-        _activeIndex = _tabController!.index;
-      });
-    });
     controller = AnimationController(
       duration: const Duration(milliseconds: 500),
       vsync: this,
@@ -388,12 +371,12 @@ class _TabletHomeState extends State<TabletHome> with TickerProviderStateMixin {
                 );
               }
               return Container(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 90),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 90),
                   child: Center(
                     child: CircularProgressIndicator(
                       valueColor:
-                          const AlwaysStoppedAnimation<Color>(Colors.blue),
+                          AlwaysStoppedAnimation<Color>(Colors.blue),
                     ),
                   ),
                 ),
@@ -427,13 +410,13 @@ class _TabletHomeState extends State<TabletHome> with TickerProviderStateMixin {
                   Container(
                     height: MediaQuery.of(context).size.height / 7,
                     width: MediaQuery.of(context).size.width,
-                    decoration: BoxDecoration(
-                      color: const Color.fromARGB(255, 244, 241, 241),
-                      borderRadius: const BorderRadius.all(Radius.circular(15)),
+                    decoration: const BoxDecoration(
+                      color: Color.fromARGB(255, 244, 241, 241),
+                      borderRadius: BorderRadius.all(Radius.circular(15)),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color.fromARGB(41, 0, 0, 0),
-                          offset: const Offset(2, 5),
+                          color: Color.fromARGB(41, 0, 0, 0),
+                          offset: Offset(2, 5),
                           blurRadius: 10.0,
                           spreadRadius: 0,
                         )
@@ -827,7 +810,7 @@ class _TabletHomeState extends State<TabletHome> with TickerProviderStateMixin {
   }
 
   selectDate(CupertinoDatePickerMode mode) async {
-    DateTime? pickedDate = await showModalBottomSheet<DateTime>(
+    await showModalBottomSheet<DateTime>(
       context: context,
       builder: (context) {
         return SizedBox(

@@ -8,7 +8,7 @@ import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 class WorkScreen extends StatefulWidget {
   static String routeName = "/complete";
 
-  const WorkScreen({Key? key,required this.taskData, required this.markUpdateTask}) : super(key: key);
+  const WorkScreen({super.key,required this.taskData, required this.markUpdateTask});
   final markUpdateTask;
   final taskData;
 

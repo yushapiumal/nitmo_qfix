@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math.dart' as v_math;
 
@@ -6,7 +5,7 @@ typedef OnChange = void Function(int index);
 
 class ReviewSlider extends StatefulWidget {
   const ReviewSlider({
-    Key? key,
+    super.key,
     required this.onChange,
     this.initialValue = 0,
     this.options = const ['No Solution', 'Not Finished', 'Job Done'],
@@ -20,8 +19,7 @@ class ReviewSlider extends StatefulWidget {
         assert(
           options.length == 3,
           'Reviews options should be 5',
-        ),
-        super(key: key);
+        );
   final OnChange onChange;
   final int initialValue;
   final List<String> options;
@@ -182,14 +180,14 @@ class _ReviewSliderState extends State<ReviewSlider>
 const double paddingSize = 10;
 
 class MeasureLine extends StatelessWidget {
-  const MeasureLine({Key? key, 
+  const MeasureLine({super.key, 
     required this.handleTap,
     required this.animationValue,
     required this.states,
     required this.width,
     this.optionStyle,
     required this.circleDiameter,
-  }) : super(key: key);
+  });
 
   final double animationValue;
   final Function handleTap;
@@ -279,11 +277,11 @@ class MeasureLine extends StatelessWidget {
 }
 
 class Face extends StatelessWidget {
-  const Face({Key? key, 
+  const Face({super.key, 
     this.color = const Color(0xFF616154),
     required this.animationValue,
     required this.circleDiameter,
-  }) : super(key: key);
+  });
 
   final double animationValue;
   final Color color;
@@ -444,7 +442,7 @@ class MyPainter extends CustomPainter {
 }
 
 class MyIndicator extends StatelessWidget {
-  const MyIndicator({Key? key, 
+  const MyIndicator({super.key, 
     required this.animationValue,
     required width,
     required this.onDrag,
@@ -452,7 +450,7 @@ class MyIndicator extends StatelessWidget {
     required this.onDragEnd,
     required this.circleDiameter,
   })  : width = width - circleDiameter,
-        possition = animationValue / 2, super(key: key);
+        possition = animationValue / 2;
 
   final double animationValue;
   final Function(DragUpdateDetails) onDrag;
@@ -508,11 +506,11 @@ class MyIndicator extends StatelessWidget {
 }
 
 class Head extends StatelessWidget {
-  const Head({Key? key, 
+  const Head({super.key, 
     this.color = const Color(0xFFc9ced2),
     this.hasShadow = false,
     required this.circleDiameter,
-  }) : super(key: key);
+  });
 
   final Color color;
   final bool hasShadow;

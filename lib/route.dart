@@ -17,7 +17,6 @@ import 'package:qfix_nitmo_new/screens/notificationScreen/notificationScreen.dar
 import 'package:qfix_nitmo_new/screens/partsScreen/partsScreen.dart';
 import 'package:qfix_nitmo_new/screens/profileScreen/profileScreen.dart';
 import 'package:qfix_nitmo_new/screens/qrScanScreen/qrScreen.dart';
-import 'package:qfix_nitmo_new/screens/quatation/devices/mobileQuation.dart';
 import 'package:qfix_nitmo_new/screens/quatation/quatation.dart';
 import 'package:qfix_nitmo_new/screens/siteScreen/siteScreen.dart';
 import 'package:qfix_nitmo_new/screens/splashScreen/splashScreen.dart';

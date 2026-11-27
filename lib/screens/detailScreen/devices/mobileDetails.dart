@@ -1,11 +1,7 @@
-import 'dart:async';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:octo_image/octo_image.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
-import 'package:qfix_nitmo_new/api/geoShare.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/DesignConfig.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
@@ -15,7 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 class MobileDetails extends StatefulWidget {
   const MobileDetails(
-      {Key? key, required this.taskData, required this.markUpdateTask});
+      {super.key, required this.taskData, required this.markUpdateTask});
 
   final taskData;
   final markUpdateTask;
@@ -33,7 +29,7 @@ class _MobileDetailsState extends State<MobileDetails>
     super.initState();
 
     _animationController = AnimationController(
-        vsync: this, duration: Duration(milliseconds: 1500));
+        vsync: this, duration: const Duration(milliseconds: 1500));
   }
 
   @override
@@ -49,7 +45,7 @@ class _MobileDetailsState extends State<MobileDetails>
       child: Stack(
         children: [
           detailBox(),
-          SizedBox(
+          const SizedBox(
             height: 3,
           ),
           bottomCard(),
@@ -76,7 +72,7 @@ class _MobileDetailsState extends State<MobileDetails>
           // margin: const EdgeInsets.only(bottom: 8, ),
           child: Text(
             text,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 20.0,
               color: Colors.black,
               fontWeight: FontWeight.bold,
@@ -90,7 +86,7 @@ class _MobileDetailsState extends State<MobileDetails>
           child: Container(
             width: 70,
             height: 3,
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: Colors.black54,
               // color: Color(0xff5AD2F1).withOpacity(0.50),
               borderRadius: BorderRadius.all(
@@ -119,7 +115,7 @@ class _MobileDetailsState extends State<MobileDetails>
     }
     return Text(
       '$text task',
-      style: TextStyle(
+      style: const TextStyle(
         fontSize: 18,
         color: Colors.white,
         fontWeight: FontWeight.w400,
@@ -159,17 +155,17 @@ class _MobileDetailsState extends State<MobileDetails>
             decoration: BoxDecoration(
               color: customColor(widget.taskData.complexity),
               borderRadius: const BorderRadius.all(Radius.circular(15)),
-              boxShadow: [
+              boxShadow: const [
                 BoxShadow(
                   color: Color.fromARGB(41, 0, 0, 0),
-                  offset: new Offset(2, 5),
+                  offset: Offset(2, 5),
                   blurRadius: 10.0,
                   spreadRadius: 0,
                 )
               ],
             ),
             child: Container(
-              padding: EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.only(top: 10),
               child: showComplexity(widget.taskData.complexity),
             ),
           )),
@@ -198,13 +194,13 @@ class _MobileDetailsState extends State<MobileDetails>
                   minHeight: 0,
                   maxHeight: MediaQuery.of(context).size.height / 5),
               width: MediaQuery.of(context).size.width,
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 color: ColorsRes.white,
-                borderRadius: const BorderRadius.all(Radius.circular(15)),
+                borderRadius: BorderRadius.all(Radius.circular(15)),
                 boxShadow: [
                   BoxShadow(
                     color: Color.fromARGB(41, 0, 0, 0),
-                    offset: new Offset(2, 5),
+                    offset: Offset(2, 5),
                     blurRadius: 10.0,
                     spreadRadius: 0,
                   )
@@ -230,10 +226,10 @@ class _MobileDetailsState extends State<MobileDetails>
                           horizontal: 12, vertical: 2),
                       child: Column(
                         children: [
-                          SizedBox(
+                          const SizedBox(
                             height: 10,
                           ),
-                          SizedBox(
+                          const SizedBox(
                             height: 10,
                           ),
                           Expanded(
@@ -287,13 +283,13 @@ class _MobileDetailsState extends State<MobileDetails>
                   minHeight: 0,
                   maxHeight: MediaQuery.of(context).size.height / 5),
               width: MediaQuery.of(context).size.width,
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 color: ColorsRes.white,
-                borderRadius: const BorderRadius.all(Radius.circular(15)),
+                borderRadius: BorderRadius.all(Radius.circular(15)),
                 boxShadow: [
                   BoxShadow(
                     color: Color.fromARGB(41, 0, 0, 0),
-                    offset: new Offset(2, 5),
+                    offset: Offset(2, 5),
                     blurRadius: 10.0,
                     spreadRadius: 0,
                   )
@@ -304,10 +300,10 @@ class _MobileDetailsState extends State<MobileDetails>
                 margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                 child: Column(
                   children: [
-                    SizedBox(
+                    const SizedBox(
                       height: 10,
                     ),
-                    SizedBox(
+                    const SizedBox(
                       height: 10,
                     ),
                     Expanded(
@@ -343,12 +339,12 @@ class _MobileDetailsState extends State<MobileDetails>
       slideDirection: SlideDirection.fromBottom,
       animationController: _animationController,
       child: Container(
-        padding: EdgeInsets.only(
+        padding: const EdgeInsets.only(
           top: 10,
         ),
         child: Text(
           titleText,
-          style: TextStyle(
+          style: const TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w700,
           ),
@@ -361,7 +357,7 @@ class _MobileDetailsState extends State<MobileDetails>
     return Container(
       color: ColorsRes.appBG,
       child: SingleChildScrollView(
-        physics: AlwaysScrollableScrollPhysics(),
+        physics: const AlwaysScrollableScrollPhysics(),
         child: Column(
           children: [
             sectionTitle(AppLocalizations.of(context)!.issueTask),
@@ -429,7 +425,7 @@ class _MobileDetailsState extends State<MobileDetails>
               ),
             ),
             Flexible(
-              child: Container(
+              child: SizedBox(
                 height: MediaQuery.of(context).size.height / 4,
                 child: TabBarView(
                   children: [
@@ -570,7 +566,7 @@ class _MobileDetailsState extends State<MobileDetails>
                       height: 10,
                     ),
                     assingedToSection(),
-                    SizedBox(
+                    const SizedBox(
                       height: 10,
                     ),
                     devider(AppLocalizations.of(context)!.owner),
@@ -598,8 +594,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.person_alt_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.person_alt_circle),
+              const SizedBox(width: 18.0),
               Flexible(
                 child: Text(
                   widget.taskData.customer['contact'],
@@ -622,8 +618,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.location_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.location_circle),
+              const SizedBox(width: 18.0),
               Flexible(
                 child: Text(
                   widget.taskData.customer['address'],
@@ -646,8 +642,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.phone_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.phone_circle),
+              const SizedBox(width: 18.0),
               Text(
                 widget.taskData.customer['mobile_number'],
                 textAlign: TextAlign.start,
@@ -662,8 +658,7 @@ class _MobileDetailsState extends State<MobileDetails>
           onTap: () {
             widget.taskData.customer['mobile_number'] != ""
                 ? _makingPhoneCall(
-                    "tel:" +
-                        widget.taskData.customer['mobile_number'].toString(),
+                    "tel:${widget.taskData.customer['mobile_number']}",
                   )
                 : APIService().showToast('No contact number');
           },
@@ -676,8 +671,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.phone_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.phone_circle),
+              const SizedBox(width: 18.0),
               Text(
                 widget.taskData.customer['land_line'],
                 textAlign: TextAlign.start,
@@ -692,7 +687,7 @@ class _MobileDetailsState extends State<MobileDetails>
           onTap: () {
             widget.taskData.customer['land_line'] != ""
                 ? _makingPhoneCall(
-                    "tel:" + widget.taskData.customer['land_line'].toString(),
+                    "tel:${widget.taskData.customer['land_line']}",
                   )
                 : APIService().showToast('No contact number');
           },
@@ -705,8 +700,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.calendar_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.calendar_circle),
+              const SizedBox(width: 18.0),
               Text(
                 widget.taskData.created_on.toString(),
                 textAlign: TextAlign.start,
@@ -738,8 +733,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.person_alt_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.person_alt_circle),
+              const SizedBox(width: 18.0),
               Flexible(
                 child: Text(
                   widget.taskData.assigned_to['name'],
@@ -762,8 +757,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.doc_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.doc_circle),
+              const SizedBox(width: 18.0),
               Flexible(
                 child: Text(
                   widget.taskData.assigned_to['designation'],
@@ -786,8 +781,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.phone_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.phone_circle),
+              const SizedBox(width: 18.0),
               Text(
                 widget.taskData.assigned_to['contact'],
                 textAlign: TextAlign.start,
@@ -802,7 +797,7 @@ class _MobileDetailsState extends State<MobileDetails>
           onTap: () {
             widget.taskData.assigned_to['contact'] != ""
                 ? _makingPhoneCall(
-                    "tel:" + widget.taskData.assigned_to['contact'].toString(),
+                    "tel:${widget.taskData.assigned_to['contact']}",
                   )
                 : APIService().showToast('No contact number');
           },
@@ -825,8 +820,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.person_alt_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.person_alt_circle),
+              const SizedBox(width: 18.0),
               Flexible(
                 child: Text(
                   widget.taskData.owner['name'],
@@ -849,8 +844,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.doc_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.doc_circle),
+              const SizedBox(width: 18.0),
               Flexible(
                 child: Text(
                   widget.taskData.owner['designation'],
@@ -873,8 +868,8 @@ class _MobileDetailsState extends State<MobileDetails>
               right: MediaQuery.of(context).size.width / 15),
           title: Row(
             children: [
-              Icon(CupertinoIcons.phone_circle),
-              SizedBox(width: 18.0),
+              const Icon(CupertinoIcons.phone_circle),
+              const SizedBox(width: 18.0),
               Text(
                 widget.taskData.owner['contact'],
                 textAlign: TextAlign.start,
@@ -889,7 +884,7 @@ class _MobileDetailsState extends State<MobileDetails>
           onTap: () {
             widget.taskData.owner['contact'] != ""
                 ? _makingPhoneCall(
-                    "tel:" + widget.taskData.owner['contact'].toString(),
+                    "tel:${widget.taskData.owner['contact']}",
                   )
                 : APIService().showToast('No contact number');
           },

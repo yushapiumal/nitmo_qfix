@@ -1,15 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/foundation/key.dart';
-import 'package:flutter/src/widgets/container.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:intl/intl.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 
 
 class TabletAbout extends StatefulWidget {
-  const TabletAbout({Key? key}) : super(key: key);
+  const TabletAbout({super.key});
 
   @override
   State<TabletAbout> createState() => _TabletAboutState();

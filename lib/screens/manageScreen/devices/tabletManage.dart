@@ -1,15 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter_speed_dial/flutter_speed_dial.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localstorage/localstorage.dart';
-import 'package:location/location.dart' as loc;
-import 'package:qfix_nitmo_new/Constant/SmartKitColor.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/DesignConfig.dart';
@@ -21,14 +17,12 @@ import 'package:qfix_nitmo_new/screens/siteScreen/siteScreen.dart';
 import 'package:qfix_nitmo_new/screens/trackingScreen/trackingScreen.dart';
 import 'package:qfix_nitmo_new/screens/updateScreen/updateScreen.dart';
 import 'package:qfix_nitmo_new/screens/workScreen/workScreen.dart';
-import 'package:geolocator/geolocator.dart' as geo;
 
 
 class TabletManage extends StatefulWidget {
-   TabletManage({Key? key, required this.taskData , required this.markUpdateTask}) : super(key: key);
-  int? id;
+  const TabletManage({super.key, required this.taskData, required this.markUpdateTask});
   final taskData;
-  final  markUpdateTask;
+  final markUpdateTask;
 
   @override
   State<TabletManage> createState() => _TabletManageState();
@@ -42,7 +36,6 @@ class _TabletManageState extends State<TabletManage> {
   ChoiceChip? choiceChip;
   late List<Widget> fragments;
   bool updateStatus = false;
-  String? _currentAddress;
   Position? _currentPosition;
   bool isPendingEnabled = false;
 

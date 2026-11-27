@@ -13,7 +13,7 @@ class AdditionalChargesPage extends StatelessWidget {
   final Function(int, String) onAmountChanged;
 
   const AdditionalChargesPage({
-    Key? key,
+    super.key,
     required this.invoiceDiscountController,
     required this.additionalAmountControllers,
     required this.additionalDescriptionControllers,
@@ -23,7 +23,7 @@ class AdditionalChargesPage extends StatelessWidget {
     required this.onRemoveAdditionalAmount,
     required this.onDescriptionChanged,
     required this.onAmountChanged,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -161,13 +161,13 @@ class SummaryPage extends StatelessWidget {
   final double Function() calculateTotalPrice;
 
   const SummaryPage({
-    Key? key,
+    super.key,
     required this.selectedItems,
     required this.selectedPriceType,
     required this.additionalAmounts,
     required this.invoiceDiscountController,
     required this.calculateTotalPrice,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -199,14 +199,17 @@ class SummaryPage extends StatelessWidget {
                     'Rs${selectedItems.fold<double>(0, (sum, item) {
                       if (item.item == null ||
                           item.quantity == 0 ||
-                          selectedPriceType == null) return sum;
+                          selectedPriceType == null) {
+                        return sum;
+                      }
                       double itemTotal =
                           item.getSelectedPrice(selectedPriceType!) *
                               item.quantity;
                       if (item.subItems != null) {
                         itemTotal += item.subItems!.fold(0, (subSum, subItem) {
-                          if (subItem.item == null || subItem.quantity == 0)
+                          if (subItem.item == null || subItem.quantity == 0) {
                             return subSum;
+                          }
                           return subSum +
                               (subItem.getSelectedPrice(selectedPriceType!) *
                                   subItem.quantity);
