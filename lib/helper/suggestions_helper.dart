@@ -23,6 +23,7 @@ class SuggestionsHelper {
   final Set<String> technicianPriceSuggestions = {};
   final Set<String> categorySuggestions = {};
   final Set<String> modelSuggestions = {};
+  final Set<String> ccCodeSuggestions = {};
   final Set<String> subCategorySuggestions = {};
   final Set<String> optionsSuggestions = {};
   final Set<String> locationSuggestions = {};
@@ -222,6 +223,7 @@ class SuggestionsHelper {
         _mergeList(technicianPriceSuggestions, raw['tech']);
         _mergeList(categorySuggestions, raw['category']);
         _mergeList(modelSuggestions, raw['model']);
+        _mergeList(ccCodeSuggestions, raw['cc_code']);
         _mergeList(subCategorySuggestions, raw['sub_category']);
         _mergeList(optionsSuggestions, raw['options']);
         _mergeList(locationSuggestions, raw['location']);
@@ -308,6 +310,7 @@ class SuggestionsHelper {
     final tech = (item['technician_price'] ?? '').toString().trim();
     final cat = (item['category'] ?? '').toString().trim();
     final model = (item['model'] ?? item['itemModel'] ?? '').toString().trim();
+    final ccCode = (item['cc_code'] ?? item['ccCode'] ?? '').toString().trim();
     final subCat = (item['sub_category'] ?? '').toString().trim();
     final opts = (item['options'] ?? item['item_options'] ?? '').toString().trim();
     final opt1 = (item['option_1'] ?? '').toString().trim();
@@ -324,6 +327,7 @@ class SuggestionsHelper {
     if (tech.isNotEmpty) technicianPriceSuggestions.add(tech);
     if (cat.isNotEmpty) categorySuggestions.add(cat);
     if (model.isNotEmpty) modelSuggestions.add(model);
+    if (ccCode.isNotEmpty) ccCodeSuggestions.add(ccCode);
     if (subCat.isNotEmpty) subCategorySuggestions.add(subCat);
     if (opts.isNotEmpty) optionsSuggestions.add(opts);
     if (opt1.isNotEmpty) optionsSuggestions.add(opt1);
@@ -361,6 +365,7 @@ class SuggestionsHelper {
     String? technicianPrice,
     String? category,
     String? model,
+    String? ccCode,
     String? subCategory,
     String? options,
     String? location,
@@ -375,6 +380,7 @@ class SuggestionsHelper {
     if (technicianPrice != null && technicianPrice.trim().isNotEmpty) technicianPriceSuggestions.add(technicianPrice.trim());
     if (category != null && category.trim().isNotEmpty) categorySuggestions.add(category.trim());
     if (model != null && model.trim().isNotEmpty) modelSuggestions.add(model.trim());
+    if (ccCode != null && ccCode.trim().isNotEmpty) ccCodeSuggestions.add(ccCode.trim());
     if (subCategory != null && subCategory.trim().isNotEmpty) subCategorySuggestions.add(subCategory.trim());
     if (options != null && options.trim().isNotEmpty) optionsSuggestions.add(options.trim());
     if (location != null && location.trim().isNotEmpty) locationSuggestions.add(location.trim());
@@ -388,6 +394,7 @@ class SuggestionsHelper {
         'categories': categorySuggestions.take(100).toList(),
         'locations': locationSuggestions.take(100).toList(),
         'models': modelSuggestions.take(100).toList(),
+        'cc_codes': ccCodeSuggestions.take(100).toList(),
         'names': nameSuggestions.take(150).toList(),
         'options': optionsSuggestions.take(100).toList(),
         'updated_at': DateTime.now().millisecondsSinceEpoch,
@@ -408,6 +415,7 @@ class SuggestionsHelper {
         'tech': technicianPriceSuggestions.take(50).toList(),
         'category': categorySuggestions.take(100).toList(),
         'model': modelSuggestions.take(150).toList(),
+        'cc_code': ccCodeSuggestions.take(150).toList(),
         'sub_category': subCategorySuggestions.take(80).toList(),
         'options': optionsSuggestions.take(100).toList(),
         'location': locationSuggestions.take(100).toList(),

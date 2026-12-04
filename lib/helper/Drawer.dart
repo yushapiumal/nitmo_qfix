@@ -10,6 +10,7 @@ import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
 import 'package:qfix_nitmo_new/screens/manageStoreScreen/checkStoreScreen.dart';
 import 'package:qfix_nitmo_new/screens/profileScreen/profileScreen.dart';
 import 'package:qfix_nitmo_new/screens/quatation/quatation.dart';
+import 'package:qfix_nitmo_new/screens/stockInOutScreen/stockInOutScreen.dart';
 import 'package:qfix_nitmo_new/ui/responsiveLayout.dart';
 
 class CustomDrawer extends StatefulWidget {
@@ -149,6 +150,14 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   onTap: () {
                     Navigator.popAndPushNamed(
                         context, DashScreen.routeName);
+                  }),
+              ListTile(
+                  leading: const Icon(Icons.swap_vert_circle_outlined,
+                      color: Colors.black),
+                  title: const Text("Stock In / Out"),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, StockInOutScreen.routeName);
                   }),
               ListTile(
                   leading: const Icon(Icons.add,
@@ -305,6 +314,22 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   onTap: () {
                     Navigator.popAndPushNamed(
                         context, DashScreen.routeName);
+                  }),
+              ListTile(
+                  leading: const Icon(
+                    Icons.swap_vert_circle_outlined,
+                    color: Colors.black,
+                    size: 35,
+                  ),
+                  title: const Text(
+                    "Stock In / Out",
+                    style: TextStyle(
+                      fontSize: 18,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, StockInOutScreen.routeName);
                   }),
               ListTile(
                   leading: const Icon(

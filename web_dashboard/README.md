@@ -17,7 +17,11 @@ A web dashboard for **Wijaya Holding** built with modern responsive HTML5, Tailw
   - Upload photos with automatic client-side compression (<200KB) and seamless Cloud Storage linking.
   - Multi-tier pricing support (Retail, Work-In, Priority, Technician).
   - Categorization with autocomplete datalist, unit of measure (UOM), and warehouse shelf locations.
-  - **Edit Existing Items**: Update all fields, pricing tiers, stock levels, and item photos with live sync to Firebase Realtime Database.
+  - **Quick Price Editor (4 Pricing Tiers)**:
+  - Rapidly add and update all 4 price tiers (**Retail**, **Work-In**, **Priority**, **Technician**) without opening the full edit modal.
+  - Dedicated **"Prices"** button and direct click-to-edit on price cells in both Table and Grid views.
+  - **"Save & Next"** button (`Ctrl+Enter`) automatically saves the current item to Firebase RTDB and advances straight to the next item with autofocus, enabling rapid batch price entry for dozens of items in minutes.
+  - Arrow navigation (`<` / `>`) and progress badge (e.g. `12 / 150`) to quickly browse items.
 - **Live Firebase RTDB Sync**:
   - Connects to `https://queuefix-d8ec5-default-rtdb.firebaseio.com`.
   - Node path: `vijaya_holding/items` (with automatic fallback to `wijaya_holding/items`).

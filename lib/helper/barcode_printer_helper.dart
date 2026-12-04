@@ -136,18 +136,19 @@ class BarcodePrinterHelper {
         data['itemQuantity'] ??
         data['qty'] ??
         data['count'] ??
-        data['stock'] ??
-        1;
-    int count = 1;
+        data['stock'];
+    if (rawQty == null) return 0;
+    int count = 0;
     if (rawQty is num) {
       count = rawQty.toInt();
     } else {
-      final parsed = int.tryParse(rawQty.toString().replaceAll(RegExp(r'[^0-9]'), ''));
-      if (parsed != null && parsed > 0) {
+      final cleaned = rawQty.toString().replaceAll(RegExp(r'[^0-9]'), '');
+      final parsed = int.tryParse(cleaned);
+      if (parsed != null && parsed >= 0) {
         count = parsed;
       }
     }
-    return count.clamp(1, 100);
+    return count.clamp(0, 9999);
   }
 
   /// Extracts the barcode string (strictly SKU / Item Code, NEVER raw DB keys like -P6Jf...).
@@ -227,6 +228,56 @@ class BarcodePrinterHelper {
     return (symbols * 11) + 37;
   }
 
+  /// Splits text cleanly into at most two balanced lines for compact barcode labels.
+  static List<String> splitIntoTwoLines(String text, int maxPerLine) {
+    final clean = text.trim();
+    if (clean.isEmpty) return [];
+    if (clean.length <= maxPerLine) return [clean];
+
+    final words = clean.split(RegExp(r'\s+'));
+    if (words.length == 1) {
+      final mid = (clean.length / 2).ceil().clamp(1, maxPerLine);
+      final line1 = clean.substring(0, mid);
+      String line2 = clean.substring(mid);
+      if (line2.length > maxPerLine) {
+        line2 = '${line2.substring(0, (maxPerLine - 2).clamp(1, maxPerLine))}..';
+      }
+      return [line1, line2];
+    }
+
+    int bestSplit = 1;
+    int bestDiff = 999999;
+
+    for (int i = 1; i < words.length; i++) {
+      final line1 = words.sublist(0, i).join(' ');
+      final line2 = words.sublist(i).join(' ');
+
+      if (line1.length > maxPerLine) break;
+
+      int penalty = (line1.length - line2.length).abs();
+      if (line2.length > maxPerLine) {
+        penalty += (line2.length - maxPerLine) * 100;
+      }
+
+      if (penalty < bestDiff) {
+        bestDiff = penalty;
+        bestSplit = i;
+      }
+    }
+
+    String line1 = words.sublist(0, bestSplit).join(' ');
+    String line2 = words.sublist(bestSplit).join(' ');
+
+    if (line1.length > maxPerLine) {
+      line1 = line1.substring(0, maxPerLine);
+    }
+    if (line2.length > maxPerLine) {
+      line2 = '${line2.substring(0, (maxPerLine - 2).clamp(1, maxPerLine))}..';
+    }
+
+    return [line1, line2];
+  }
+
   /// Generates clean, properly scaled and centered TSPL sticker commands for thermal label printers.
   static String generateTsplCommand({
     required String barcodeValue,
@@ -260,42 +311,19 @@ class BarcodePrinterHelper {
 
     final storeName = (customStoreName ?? storeHeader).trim();
 
-    // Font "2" is 12x20 dots, pitch with inter-character space is ~13.5 dots/char
+    // Font 2 is 12x20 dots, pitch is ~13.5 dots/char. Font 1 is 8x12 dots, pitch is ~9.2 dots/char.
+    // If item name is long (> 20 chars or doesn't fit on 1 line), reduce font size to Font 1 and wrap across 2 lines.
     final List<String> itemLines = [];
-    if (includeItemName && itemName.isNotEmpty) {
-      final cleanItemName = itemName.replaceAll('"', "'").trim();
-      final int maxCharsPerLine = ((totalWidthDots - 24) / 13.5).floor();
-      if (cleanItemName.length <= maxCharsPerLine) {
+    final cleanItemName = itemName.replaceAll('"', "'").trim();
+    final int maxCharsFont2 = ((totalWidthDots - 24) / 13.5).floor();
+    final bool isLongName = cleanItemName.length > 20 || cleanItemName.length > maxCharsFont2;
+
+    if (includeItemName && cleanItemName.isNotEmpty) {
+      if (!isLongName && cleanItemName.length <= maxCharsFont2) {
         itemLines.add(cleanItemName);
       } else {
-        // Smart word-wrap across at most 2 lines in crisp Font "2"
-        final words = cleanItemName.split(RegExp(r'\s+'));
-        String line1 = '';
-        String line2 = '';
-        for (final word in words) {
-          if (line1.isEmpty) {
-            line1 = word;
-          } else if ((line1.length + 1 + word.length) <= maxCharsPerLine && line2.isEmpty) {
-            line1 = '$line1 $word';
-          } else if (line2.isEmpty) {
-            line2 = word;
-          } else if ((line2.length + 1 + word.length) <= maxCharsPerLine) {
-            line2 = '$line2 $word';
-          }
-        }
-        if (line1.isEmpty) {
-          line1 = cleanItemName.substring(0, maxCharsPerLine);
-          line2 = cleanItemName.substring(maxCharsPerLine);
-        }
-        itemLines.add(line1);
-        if (line2.isNotEmpty) {
-          if (line2.length > maxCharsPerLine) {
-            line2 = '${line2.substring(0, maxCharsPerLine - 2)}..';
-          }
-          if (heightMm >= 28) {
-            itemLines.add(line2);
-          }
-        }
+        final int maxCharsFont1 = ((totalWidthDots - 24) / 9.2).floor();
+        itemLines.addAll(splitIntoTwoLines(cleanItemName, maxCharsFont1));
       }
     }
 
@@ -309,25 +337,30 @@ class BarcodePrinterHelper {
 
     int barcodeHeight;
     if (heightMm <= 25) {
-      barcodeHeight = 36;
+      barcodeHeight = itemLines.length > 1 ? 30 : 36;
     } else if (heightMm <= 35) {
       barcodeHeight = itemLines.length > 1 ? 40 : 48;
     } else {
       barcodeHeight = 62;
     }
 
+    final bool useReducedFont = isLongName || itemLines.length > 1;
+    final String itemFont = useReducedFont ? "1" : "2";
+    final double itemPitch = useReducedFont ? 9.2 : 13.5;
+    final int itemLineH = useReducedFont ? 14 : 20;
+
     // Balanced vertical layout calculation to prevent empty space at bottom
     final int storeH = includeStoreName && storeName.isNotEmpty ? 20 : 0;
-    final int itemH = itemLines.isNotEmpty ? (itemLines.length * 22) : 0;
+    final int itemH = itemLines.isNotEmpty ? (itemLines.length * (useReducedFont ? 16 : 22)) : 0;
     final int barcodeH = barcodeHeight;
-    const int skuTextH = 20; // Explicit SKU printed below barcode
+    final int skuTextH = useReducedFont ? 18 : 20; // Explicit SKU printed below barcode
     final int priceH = (includePrice && formattedPrice.isNotEmpty) ? 26 : 0;
 
     final int contentHeight = storeH + itemH + barcodeH + skuTextH + priceH;
-    final int availablePadding = (totalHeightDots - contentHeight).clamp(16, 200);
+    final int availablePadding = (totalHeightDots - contentHeight).clamp(10, 200);
 
-    int topMargin = (availablePadding * 0.16).round().clamp(10, 24);
-    int interGap = ((availablePadding - topMargin - 20) / 4).round().clamp(6, 16);
+    int topMargin = (availablePadding * 0.15).round().clamp(6, 22);
+    int interGap = ((availablePadding - topMargin - 16) / 4).round().clamp(4, 15);
 
     int currentY = topMargin;
 
@@ -339,13 +372,13 @@ class BarcodePrinterHelper {
       currentY += storeH + interGap;
     }
 
-    // 2. Item Name (Crisp Font 2, never blurry Font 1)
+    // 2. Item Name (Font 1 with reduced font size across 2 lines for long names, Font 2 for short names)
     for (int i = 0; i < itemLines.length; i++) {
       final line = itemLines[i];
-      final int textWidth = (line.length * 13.5).round();
+      final int textWidth = (line.length * itemPitch).round();
       final int itemX = (centerX - (textWidth ~/ 2)).clamp(6, totalWidthDots - textWidth - 6);
-      buffer.writeln('TEXT $itemX,$currentY,"2",0,1,1,"$line"');
-      currentY += (i == itemLines.length - 1) ? (20 + interGap) : 22;
+      buffer.writeln('TEXT $itemX,$currentY,"$itemFont",0,1,1,"$line"');
+      currentY += (i == itemLines.length - 1) ? (itemLineH + interGap) : (itemLineH + 2);
     }
 
     // 3. Barcode graphic (Readable = 0 so printer firmware doesn't suppress or misalign)
@@ -413,7 +446,15 @@ class BarcodePrinterHelper {
             await bluetooth.printCustom(storeHeader, 1, 1);
           }
           if (includeItemName && itemName.isNotEmpty) {
-            await bluetooth.printCustom(itemName, 1, 1);
+            final cleanName = itemName.trim();
+            if (cleanName.length > 20) {
+              final lines = splitIntoTwoLines(cleanName, 26);
+              for (final line in lines) {
+                await bluetooth.printCustom(line, 0, 1);
+              }
+            } else {
+              await bluetooth.printCustom(cleanName, 1, 1);
+            }
           }
           final codeData = '{B$barcodeValue';
           final codeBytes = utf8.encode(codeData);
@@ -672,9 +713,13 @@ class BarcodePrinterHelper {
                         if (includeItemName && itemName.isNotEmpty)
                           pw.Text(
                             itemName,
-                            maxLines: 1,
+                            maxLines: itemName.trim().length > 20 ? 2 : 1,
+                            textAlign: pw.TextAlign.center,
                             overflow: pw.TextOverflow.clip,
-                            style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold),
+                            style: pw.TextStyle(
+                              fontSize: itemName.trim().length > 20 ? 5.5 : 7,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
                           ),
                         pw.SizedBox(height: 2),
                         pw.Expanded(
@@ -702,7 +747,11 @@ class BarcodePrinterHelper {
     } else {
       // Thermal label rolls: generate copies pages for continuous roll printing
       final pageFormat = labelSize.toPdfFormat();
-      final double fontSizeTitle = labelSize == BarcodeLabelSize.label40x25 ? 6 : 8;
+      final bool isLongName = itemName.trim().length > 20;
+      final double baseTitleSize = labelSize == BarcodeLabelSize.label40x25
+          ? 6.5
+          : (labelSize == BarcodeLabelSize.label70x40 ? 9.0 : 8.0);
+      final double fontSizeTitle = isLongName ? (baseTitleSize * 0.75) : baseTitleSize;
       final double fontSizePrice = labelSize == BarcodeLabelSize.label40x25 ? 6 : 8;
       final double fontSizeBarcodeText = labelSize == BarcodeLabelSize.label40x25 ? 5 : 7;
 
@@ -735,7 +784,8 @@ class BarcodePrinterHelper {
                     if (includeItemName && itemName.isNotEmpty)
                       pw.Text(
                         itemName,
-                        maxLines: 1,
+                        maxLines: isLongName ? 2 : 1,
+                        textAlign: pw.TextAlign.center,
                         overflow: pw.TextOverflow.clip,
                         style: pw.TextStyle(
                           fontSize: fontSizeTitle,
@@ -885,6 +935,8 @@ class _BarcodePrintBottomSheet extends StatefulWidget {
 
 class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
   late int _copies;
+  late final TextEditingController _copiesController;
+  late final FocusNode _copiesFocusNode;
   PrintConnectionMode _connectionMode = BarcodePrinterHelper.savedConnectionMode;
   BarcodeLabelSize _selectedLabelSize = BarcodePrinterHelper.savedLabelSize;
 
@@ -907,13 +959,52 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
   bool _isPrinting = false;
   String? _inlineErrorMessage;
 
+  int get _enteredCopies => int.tryParse(_copiesController.text.trim()) ?? 0;
+
+  bool get _canPrint => _copies > 0 && _enteredCopies > 0;
+
   @override
   void initState() {
     super.initState();
-    _copies = widget.initialCount > 0 ? widget.initialCount : 1;
+    _copies = widget.initialCount > 0 ? widget.initialCount : 0;
+    _copiesController = TextEditingController(text: '$_copies');
+    _copiesFocusNode = FocusNode()
+      ..addListener(() {
+        if (!_copiesFocusNode.hasFocus) {
+          final parsed = int.tryParse(_copiesController.text.trim()) ?? 0;
+          final normalized = parsed >= 0 ? parsed : 0;
+          if (_copies != normalized || _copiesController.text != '$normalized') {
+            setState(() {
+              _copies = normalized;
+              _copiesController.text = '$normalized';
+              _copiesController.selection = TextSelection.collapsed(
+                offset: _copiesController.text.length,
+              );
+            });
+          }
+        }
+      });
     _initBluetooth();
     _initCablePrinters();
     _initDirectUsbDevices();
+  }
+
+  @override
+  void dispose() {
+    _copiesFocusNode.dispose();
+    _copiesController.dispose();
+    super.dispose();
+  }
+
+  void _updateCopiesFromStepper(int nextVal) {
+    final normalized = nextVal < 0 ? 0 : nextVal;
+    setState(() {
+      _copies = normalized;
+      _copiesController.text = '$normalized';
+      _copiesController.selection = TextSelection.collapsed(
+        offset: _copiesController.text.length,
+      );
+    });
   }
 
   Future<void> _initBluetooth() async {
@@ -1150,7 +1241,7 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
   }
 
   Future<void> _handleBluetoothPrint() async {
-    if (_isPrinting) return;
+    if (_isPrinting || !_canPrint) return;
 
     if (_selectedBluetoothDevice == null) {
       setState(() {
@@ -1268,7 +1359,7 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
   }
 
   Future<void> _handleDirectUsbTsplPrint() async {
-    if (_isPrinting) return;
+    if (_isPrinting || !_canPrint) return;
 
     setState(() {
       _isPrinting = true;
@@ -1326,7 +1417,7 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
   }
 
   Future<void> _handleCablePrint({bool forceSpooler = false}) async {
-    if (_isPrinting) return;
+    if (_isPrinting || !_canPrint) return;
 
     setState(() {
       _isPrinting = true;
@@ -1384,6 +1475,7 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
   }
 
   Future<void> _handleSharePdf() async {
+    if (!_canPrint) return;
     await BarcodePrinterHelper.shareOrPreviewPdf(
       barcodeValue: widget.barcodeValue,
       itemName: widget.itemName,
@@ -1490,16 +1582,22 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                   ),
                   if (widget.itemName.isNotEmpty) ...[
                     const SizedBox(height: 3),
-                    Text(
-                      widget.itemName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
-                      ),
+                    Builder(
+                      builder: (context) {
+                        final isLong = widget.itemName.trim().length > 20;
+                        return Text(
+                          widget.itemName,
+                          maxLines: isLong ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: isLong ? 11.5 : 14,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.black87,
+                            height: 1.15,
+                          ),
+                        );
+                      },
                     ),
                   ],
                   const SizedBox(height: 8),
@@ -1675,7 +1773,15 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                     ),
                     Text(
                       "Stock quantity: ${widget.initialCount}",
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: widget.initialCount <= 0
+                            ? Colors.red.shade700
+                            : Colors.grey.shade600,
+                        fontWeight: widget.initialCount <= 0
+                            ? FontWeight.w600
+                            : FontWeight.normal,
+                      ),
                     ),
                   ],
                 ),
@@ -1683,30 +1789,87 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                   decoration: BoxDecoration(
                     color: Colors.grey.shade100,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade300),
+                    border: Border.all(
+                      color: !_canPrint
+                          ? Colors.red.shade300
+                          : Colors.grey.shade300,
+                    ),
                   ),
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
                         icon: const Icon(Icons.remove, size: 18),
-                        onPressed: _copies > 1 ? () => setState(() => _copies--) : null,
+                        onPressed: _copies > 0
+                            ? () => _updateCopiesFromStepper(_copies - 1)
+                            : null,
                       ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text(
-                          "$_copies",
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      SizedBox(
+                        width: 58,
+                        child: TextField(
+                          controller: _copiesController,
+                          focusNode: _copiesFocusNode,
+                          textAlign: TextAlign.center,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(4),
+                          ],
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: !_canPrint
+                                ? Colors.red.shade700
+                                : Colors.black87,
+                          ),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 8,
+                            ),
+                            border: InputBorder.none,
+                          ),
+                          onTap: () {
+                            _copiesController.selection = TextSelection(
+                              baseOffset: 0,
+                              extentOffset: _copiesController.text.length,
+                            );
+                          },
+                          onChanged: (val) {
+                            final parsed = int.tryParse(val.trim()) ?? 0;
+                            setState(() => _copies = parsed);
+                          },
                         ),
                       ),
                       IconButton(
                         icon: const Icon(Icons.add, size: 18),
-                        onPressed: () => setState(() => _copies++),
+                        onPressed: () => _updateCopiesFromStepper(_copies + 1),
                       ),
                     ],
                   ),
                 ),
               ],
             ),
+            if (!_canPrint) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(Icons.info_outline, size: 14, color: Colors.red.shade700),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      "Enter a label quantity greater than 0 to print.",
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.red.shade700,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 14),
 
             // Label Size Selector Dropdown
@@ -2162,6 +2325,8 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                         ? Colors.blue.shade800
                         : Colors.amber.shade800,
                     foregroundColor: Colors.white,
+                    disabledBackgroundColor: Colors.grey.shade300,
+                    disabledForegroundColor: Colors.grey.shade600,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -2187,7 +2352,7 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                                 : "Scan for Bluetooth Printer")),
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
-                  onPressed: (_isPrinting || _isLoadingBluetooth)
+                  onPressed: (_isPrinting || _isLoadingBluetooth || !_canPrint)
                       ? null
                       : (_selectedBluetoothDevice != null
                           ? _handleBluetoothPrint
@@ -2340,6 +2505,8 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.orange.shade800,
                     foregroundColor: Colors.white,
+                    disabledBackgroundColor: Colors.grey.shade300,
+                    disabledForegroundColor: Colors.grey.shade600,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -2355,10 +2522,10 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                   label: Text(
                     _isPrinting
                         ? "Printing Stickers..."
-                        : "Print $_copies Sticker${_copies > 1 ? 's' : ''} (Direct TSPL)",
+                        : "Print $_copies Sticker${_copies == 1 ? '' : 's'} (Direct TSPL)",
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
-                  onPressed: _isPrinting ? null : _handleDirectUsbTsplPrint,
+                  onPressed: (_isPrinting || !_canPrint) ? null : _handleDirectUsbTsplPrint,
                 ),
               ),
               const SizedBox(height: 10),
@@ -2378,7 +2545,9 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                       ),
                       icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
                       label: const Text("System Spooler (PDF)", style: TextStyle(fontSize: 12)),
-                      onPressed: _isPrinting ? null : () => _handleCablePrint(forceSpooler: true),
+                      onPressed: (_isPrinting || !_canPrint)
+                          ? null
+                          : () => _handleCablePrint(forceSpooler: true),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -2394,7 +2563,7 @@ class _BarcodePrintBottomSheetState extends State<_BarcodePrintBottomSheet> {
                       ),
                       icon: const Icon(Icons.share_outlined, size: 16),
                       label: const Text("Preview / Share PDF", style: TextStyle(fontSize: 12)),
-                      onPressed: _isPrinting ? null : _handleSharePdf,
+                      onPressed: (_isPrinting || !_canPrint) ? null : _handleSharePdf,
                     ),
                   ),
                 ],

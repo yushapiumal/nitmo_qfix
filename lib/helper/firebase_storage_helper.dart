@@ -31,13 +31,37 @@ class FirebaseImageHelper {
       _memoryCache["firestore://item_photos/$cleanKey"] = bytes;
       _memoryCache[cleanKey] = bytes;
 
-      await _rtdb.ref('item_photos/$cleanKey').set({
+      final payload = {
         'item_key': cleanKey,
         'image_base64': b64,
         'size_bytes': bytes.length,
         'content_type': 'image/jpeg',
         'updated_at': DateTime.now().millisecondsSinceEpoch,
-      }).timeout(const Duration(seconds: 10));
+      };
+
+      try {
+        final uri = Uri.https(
+          'queuefix-d8ec5-default-rtdb.firebaseio.com',
+          '/item_photos/$cleanKey.json',
+        );
+        final res = await http
+            .put(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 10));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          return rtdbUri;
+        }
+      } catch (restErr) {
+        debugPrint("RTDB REST photo save notice for $cleanKey: $restErr");
+      }
+
+      await _rtdb
+          .ref('item_photos/$cleanKey')
+          .set(payload)
+          .timeout(const Duration(seconds: 8));
 
       return rtdbUri;
     } catch (e) {
@@ -143,9 +167,35 @@ class FirebaseImageHelper {
         .split('/')
         .first;
 
-    // 1. Check RTDB dedicated 'item_photos/$docId' node
+    // 1. Check RTDB dedicated 'item_photos/$docId' node via fast REST GET first
     try {
-      final snap = await _rtdb.ref('item_photos/$docId').get().timeout(const Duration(seconds: 8));
+      final uri = Uri.https(
+        'queuefix-d8ec5-default-rtdb.firebaseio.com',
+        '/item_photos/$docId.json',
+      );
+      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map) {
+          final b64 = (decoded['image_base64'] ?? '').toString();
+          if (b64.isNotEmpty) {
+            String clean = b64.contains(',') ? b64.split(',').last : b64;
+            clean = clean.replaceAll(RegExp(r'\s+'), '');
+            final bytes = base64Decode(clean);
+            _memoryCache[cleanUri] = bytes;
+            _memoryCache["rtdb://item_photos/$docId"] = bytes;
+            _memoryCache["firestore://item_photos/$docId"] = bytes;
+            return bytes;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("RTDB REST photo fetch notice for $docId: $e");
+    }
+
+    // 2. Fallback to RTDB SDK
+    try {
+      final snap = await _rtdb.ref('item_photos/$docId').get().timeout(const Duration(seconds: 5));
       if (snap.exists && snap.value != null) {
         final data = Map<String, dynamic>.from(snap.value as Map);
         final b64 = (data['image_base64'] ?? '').toString();

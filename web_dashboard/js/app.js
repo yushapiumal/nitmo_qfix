@@ -38,6 +38,8 @@ let selectedCategory = 'ALL';
 let selectedStockFilter = 'ALL';
 let selectedSort = 'NEWEST';
 let activeDrawerItem = null;
+let isBulkCategoryMode = false;
+const selectedItemKeys = new Set();
 
 // Pagination State
 let currentPage = 1;
@@ -226,7 +228,15 @@ function setupRealtimeItemListeners() {
         applyFilters(false);
         computeActivityData();
         if (currentMainTab === 'activity') renderActivityView();
-        showToast(`New item synced from app: "${newItem.item_name || 'Item'}"`, "info");
+        if (isItemApprovalPending(newItem)) {
+          const c = (newItem.admin_approval_comment || '').trim();
+          showToast(
+            `Admin Approval Needed: "${newItem.item_name || 'Item'}"${c ? ` — ${c}` : ''}`,
+            "info"
+          );
+        } else {
+          showToast(`New item synced from app: "${newItem.item_name || 'Item'}"`, "info");
+        }
       }
     }
   });
@@ -238,11 +248,20 @@ function setupRealtimeItemListeners() {
       const key = snapshot.key;
       const idx = allItems.findIndex((it) => it._key === key);
       if (idx !== -1) {
+        const wasPending = isItemApprovalPending(allItems[idx]);
         allItems[idx] = { ...allItems[idx], ...item, _key: key };
+        const isNowPending = isItemApprovalPending(allItems[idx]);
         safeCacheItems(allItems);
         applyFilters(false);
         computeActivityData();
         if (currentMainTab === 'activity') renderActivityView();
+        if (!wasPending && isNowPending) {
+          const c = (allItems[idx].admin_approval_comment || '').trim();
+          showToast(
+            `Admin Approval Needed: "${allItems[idx].item_name || 'Item'}"${c ? ` — ${c}` : ''}`,
+            "info"
+          );
+        }
       }
     }
   });
@@ -639,6 +658,7 @@ function applyFilters(resetPage = false) {
   renderKPIs();
   renderItems();
   renderFilterPills();
+  updateApprovalNotifications();
 }
 
 function renderFilterPills() {
@@ -1118,6 +1138,7 @@ function renderItems() {
   }
 
   renderPagination(pageInfo.start, pageInfo.end, pageInfo.total, pageInfo.totalPages);
+  updateBulkCategoryUI();
   lucide.createIcons();
 }
 
@@ -1127,16 +1148,24 @@ function renderTableView(items) {
   const list = items || getCurrentPageItems().items;
 
   list.forEach((it) => {
+    const key = it._key || '';
+    const isSelected = isBulkCategoryMode && selectedItemKeys.has(key);
+
     const tr = document.createElement('tr');
-    tr.className = "hover:bg-slate-50/80 transition-colors group cursor-pointer";
+    tr.className = isSelected
+      ? "bg-indigo-50/70 hover:bg-indigo-100/70 transition-colors group cursor-pointer"
+      : "hover:bg-slate-50/80 transition-colors group cursor-pointer";
     tr.onclick = (e) => {
-      // don't open drawer if clicked on edit button
-      if (!e.target.closest('button')) {
-        openDetailDrawer(it);
+      if (e.target.closest('button') || e.target.closest('input[type="checkbox"]')) {
+        return;
       }
+      if (isBulkCategoryMode) {
+        toggleBulkItemSelection(key, !selectedItemKeys.has(key));
+        return;
+      }
+      openDetailDrawer(it);
     };
 
-    const key = it._key || '';
     const name = it.item_name || 'Unnamed Item';
     const sku = it.sku || it.item_code || '-';
     const model = it.model || '';
@@ -1170,7 +1199,7 @@ function renderTableView(items) {
     let imageHtml = '';
     if (photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://')))) {
       imageHtml = `
-        <div class="w-10 h-10 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 cursor-zoom-in relative flex items-center justify-center" onclick="event.stopPropagation(); openLightbox('${escapeHtml(key)}')">
+        <div class="w-10 h-10 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 cursor-zoom-in relative flex items-center justify-center" onclick="event.stopPropagation(); if(!isBulkCategoryMode) openLightbox('${escapeHtml(key)}'); else toggleBulkItemSelection('${escapeHtml(key)}', !selectedItemKeys.has('${escapeHtml(key)}'));">
           <img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Thumbnail" class="w-full h-full object-cover ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');" />
           <div class="${photoSrc ? 'hidden' : ''} placeholder-avatar w-full h-full flex items-center justify-center text-slate-300 absolute inset-0"><i data-lucide="package" class="w-4 h-4"></i></div>
         </div>`;
@@ -1187,11 +1216,35 @@ function renderTableView(items) {
     if (it.priority_price) otherPrices.push(`Priority: ${escapeHtml(String(it.priority_price))}`);
     if (it.technician_price) otherPrices.push(`Tech: ${escapeHtml(String(it.technician_price))}`);
 
+    const inlineCheckboxHtml = isBulkCategoryMode
+      ? `<input
+          type="checkbox"
+          data-bulk-key="${escapeHtml(key)}"
+          ${isSelected ? 'checked' : ''}
+          onclick="event.stopPropagation();"
+          onchange="toggleBulkItemSelection('${escapeHtml(key)}', this.checked)"
+          class="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
+        />`
+      : '';
+
+    const isPendingApproval = isItemApprovalPending(it);
+    const approvalComment = String(it.admin_approval_comment || '').trim();
+    const approvalIconHtml = isPendingApproval
+      ? `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-100 text-amber-800 border border-amber-400 shrink-0" title="${escapeHtml(approvalComment ? `Admin Approval Pending: ${approvalComment}` : 'Admin Approval Pending')}">
+          <i data-lucide="clock" class="w-3 h-3"></i>
+        </span>`
+      : '';
+
     tr.innerHTML = `
-      <td class="py-3 px-3 sm:px-4">${imageHtml}</td>
+      <td class="py-3 px-3 sm:px-4">
+        <div class="flex items-center gap-2.5">${inlineCheckboxHtml}${imageHtml}</div>
+      </td>
       <td class="py-3 px-3 sm:px-4 font-mono font-medium text-slate-800 text-[11px] sm:text-xs whitespace-nowrap">${escapeHtml(sku)}</td>
       <td class="py-3 px-3 sm:px-4 min-w-[130px]">
-        <div class="font-semibold text-slate-900 leading-tight">${escapeHtml(name)}</div>
+        <div class="flex items-center gap-1.5">
+          ${approvalIconHtml}
+          <span class="font-semibold text-slate-900 leading-tight">${escapeHtml(name)}</span>
+        </div>
         <div class="flex items-center gap-1.5 flex-wrap mt-0.5">
           ${model ? `<span class="text-[11px] text-slate-400">Model: ${escapeHtml(model)}</span>` : ''}
           <span class="sm:hidden inline-flex items-center px-1.5 py-0.2 rounded text-[10px] bg-slate-100 text-slate-700 font-medium">
@@ -1206,11 +1259,14 @@ function renderTableView(items) {
         ${subCat ? `<div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(subCat)}</div>` : ''}
       </td>
       <td class="py-3 px-3 sm:px-4 whitespace-nowrap">${badgeHtml}</td>
-      <td class="py-3 px-3 sm:px-4 font-semibold text-slate-900 whitespace-nowrap text-xs">
-        Rs. ${escapeHtml(String(price))}
+      <td class="py-3 px-3 sm:px-4 font-semibold text-slate-900 whitespace-nowrap text-xs cursor-pointer group/cell" onclick="event.stopPropagation(); if(!isBulkCategoryMode) openQuickPriceModal('${escapeHtml(key)}'); else toggleBulkItemSelection('${escapeHtml(key)}', !selectedItemKeys.has('${escapeHtml(key)}'));" title="Click pencil to edit prices">
+        <div class="inline-flex items-center gap-1.5 px-2 py-1 -mx-2 rounded-lg hover:bg-slate-100/80 transition-colors">
+          <span class="text-slate-900 group-hover/cell:text-blue-600 font-bold">Rs. ${escapeHtml(String(price))}</span>
+          <i data-lucide="pencil" class="w-3.5 h-3.5 text-slate-400 group-hover/cell:text-blue-600 transition-colors"></i>
+        </div>
       </td>
-      <td class="py-3 px-3 sm:px-4 hidden xl:table-cell text-[11px] text-slate-500 whitespace-nowrap">
-        ${otherPrices.length > 0 ? otherPrices.join('<br>') : '<span class="text-slate-300">-</span>'}
+      <td class="py-3 px-3 sm:px-4 hidden xl:table-cell text-[11px] text-slate-500 whitespace-nowrap cursor-pointer hover:bg-slate-50/70 transition-colors" onclick="event.stopPropagation(); if(!isBulkCategoryMode) openQuickPriceModal('${escapeHtml(key)}'); else toggleBulkItemSelection('${escapeHtml(key)}', !selectedItemKeys.has('${escapeHtml(key)}'));" title="Click to edit other rates">
+        ${otherPrices.length > 0 ? otherPrices.join('<br>') : '<span class="text-slate-300 hover:text-blue-600 flex items-center gap-1 transition-colors"><i data-lucide="pencil" class="w-3 h-3"></i> Add rates</span>'}
       </td>
       <td class="py-3 px-3 sm:px-4 hidden lg:table-cell text-[11px] text-slate-500">
         ${location ? `<div class="flex items-center gap-1 text-slate-600"><i data-lucide="map-pin" class="w-3 h-3 text-slate-400"></i> ${escapeHtml(location)}</div>` : ''}
@@ -1238,10 +1294,21 @@ function renderGridView(items) {
   const list = items || getCurrentPageItems().items;
 
   list.forEach((it) => {
-    const card = document.createElement('div');
-    card.className = "bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group";
-
     const key = it._key || '';
+    const isSelected = isBulkCategoryMode && selectedItemKeys.has(key);
+
+    const card = document.createElement('div');
+    card.className = isSelected
+      ? "bg-indigo-50/40 border-2 border-indigo-500 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between group cursor-pointer"
+      : "bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group";
+
+    if (isBulkCategoryMode) {
+      card.onclick = (e) => {
+        if (e.target.closest('button') || e.target.closest('input[type="checkbox"]')) return;
+        toggleBulkItemSelection(key, !selectedItemKeys.has(key));
+      };
+    }
+
     const name = it.item_name || 'Unnamed Item';
     const sku = it.sku || it.item_code || '-';
     const model = it.model || '';
@@ -1263,19 +1330,43 @@ function renderGridView(items) {
       badgeHtml = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold badge-out-of-stock">Out of Stock</span>`;
     }
 
+    const gridCheckboxHtml = isBulkCategoryMode
+      ? `<label class="absolute top-2 left-2 z-10 inline-flex items-center justify-center w-7 h-7 rounded-lg bg-white/95 border ${isSelected ? 'border-indigo-500 shadow-sm' : 'border-slate-300'} cursor-pointer" onclick="event.stopPropagation();">
+          <input
+            type="checkbox"
+            data-bulk-key="${escapeHtml(key)}"
+            ${isSelected ? 'checked' : ''}
+            onchange="toggleBulkItemSelection('${escapeHtml(key)}', this.checked)"
+            class="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600"
+          />
+        </label>`
+      : '';
+
+    const isPendingApproval = isItemApprovalPending(it);
+    const approvalComment = String(it.admin_approval_comment || '').trim();
+    const gridApprovalIconHtml = isPendingApproval
+      ? `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-100 text-amber-800 border border-amber-400 shrink-0" title="${escapeHtml(approvalComment ? `Admin Approval Pending: ${approvalComment}` : 'Admin Approval Pending')}">
+          <i data-lucide="clock" class="w-3 h-3"></i>
+        </span>`
+      : '';
+
     card.innerHTML = `
       <div>
         <!-- Image Area -->
-        <div class="relative w-full h-36 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden mb-3 flex items-center justify-center cursor-pointer" onclick="openDetailDrawer('${escapeHtml(key)}')">
+        <div class="relative w-full h-36 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden mb-3 flex items-center justify-center cursor-pointer" onclick="if(!isBulkCategoryMode) openDetailDrawer('${escapeHtml(key)}')">
+          ${gridCheckboxHtml}
           ${photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://'))) ? `<img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Product" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none';" /><div class="${photoSrc ? 'hidden' : ''} placeholder-avatar text-slate-300"><i data-lucide="package" class="w-10 h-10"></i></div>` : `<div class="text-slate-300"><i data-lucide="package" class="w-10 h-10"></i></div>`}
           <div class="absolute top-2 right-2">${badgeHtml}</div>
           <div class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-white/90 backdrop-blur-xs font-mono text-[10px] font-semibold text-slate-700 shadow-2xs">${escapeHtml(sku)}</div>
         </div>
 
         <!-- Titles -->
-        <div class="cursor-pointer" onclick="openDetailDrawer('${escapeHtml(key)}')">
+        <div class="cursor-pointer" onclick="if(!isBulkCategoryMode) openDetailDrawer('${escapeHtml(key)}')">
           <span class="text-[10px] font-bold uppercase tracking-wider text-blue-600">${escapeHtml(category)}</span>
-          <h3 class="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-1 leading-snug">${escapeHtml(name)}</h3>
+          <div class="flex items-center gap-1.5 mt-0.5">
+            ${gridApprovalIconHtml}
+            <h3 class="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-1 leading-snug">${escapeHtml(name)}</h3>
+          </div>
           ${model ? `<p class="text-[11px] text-slate-400 mt-0.5">Model: ${escapeHtml(model)}</p>` : ''}
           ${location ? `<p class="text-[11px] text-slate-500 mt-1 flex items-center gap-1"><i data-lucide="map-pin" class="w-3 h-3 text-slate-400"></i> ${escapeHtml(location)}</p>` : ''}
         </div>
@@ -1283,16 +1374,20 @@ function renderGridView(items) {
 
       <!-- Bottom Price & Edit Button -->
       <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-        <div>
-          <span class="text-[10px] text-slate-400 block leading-none">Retail Price</span>
-          <span class="text-sm font-extrabold text-slate-900">Rs. ${escapeHtml(String(price))}</span>
+        <div class="cursor-pointer group/price flex items-center gap-2 hover:opacity-90 transition-opacity" onclick="event.stopPropagation(); if(!isBulkCategoryMode) openQuickPriceModal('${escapeHtml(key)}'); else toggleBulkItemSelection('${escapeHtml(key)}', !selectedItemKeys.has('${escapeHtml(key)}'));" title="Click pencil to edit prices">
+          <div>
+            <span class="text-[10px] text-slate-400 block leading-none">Retail Price</span>
+            <span class="text-sm font-extrabold text-slate-900 group-hover/price:text-blue-600 transition-colors">Rs. ${escapeHtml(String(price))}</span>
+          </div>
+          <span class="p-1 rounded-md text-slate-400 group-hover/price:text-blue-600 group-hover/price:bg-blue-50 transition-colors">
+            <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+          </span>
         </div>
 
-        <!-- ONLY EDIT ACTION -->
         <button
           type="button"
-          onclick="openEditModal('${escapeHtml(key)}')"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white rounded-xl text-xs font-semibold transition-all shadow-2xs border border-blue-200 hover:border-transparent"
+          onclick="event.stopPropagation(); openEditModal('${escapeHtml(key)}')"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white rounded-xl text-xs font-semibold transition-all shadow-2xs border border-blue-200 hover:border-transparent cursor-pointer"
         >
           <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
           <span>Edit</span>
@@ -1302,6 +1397,170 @@ function renderGridView(items) {
 
     gridView.appendChild(card);
   });
+}
+
+// --------------------------------------------------------------------------
+// BULK ADD CATEGORY (MULTI-SELECT TAGGING)
+// --------------------------------------------------------------------------
+function toggleBulkCategoryMode(forceState) {
+  const nextState = typeof forceState === 'boolean' ? forceState : !isBulkCategoryMode;
+  isBulkCategoryMode = nextState;
+
+  if (!isBulkCategoryMode) {
+    selectedItemKeys.clear();
+    const catInput = document.getElementById('bulkCategoryInput');
+    const subInput = document.getElementById('bulkSubCategoryInput');
+    if (catInput) catInput.value = '';
+    if (subInput) subInput.value = '';
+  }
+
+  const bar = document.getElementById('bulkCategoryBar');
+  const toggleBtn = document.getElementById('bulkCategoryToggleBtn');
+  if (bar) {
+    bar.classList.toggle('hidden', !isBulkCategoryMode);
+  }
+  if (toggleBtn) {
+    if (isBulkCategoryMode) {
+      toggleBtn.className = "inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-600 rounded-xl text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-95 shrink-0";
+    } else {
+      toggleBtn.className = "inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 shrink-0";
+    }
+  }
+
+  renderItems();
+}
+
+function toggleBulkItemSelection(key, checked) {
+  if (!key) return;
+  if (checked) {
+    selectedItemKeys.add(key);
+  } else {
+    selectedItemKeys.delete(key);
+  }
+  renderItems();
+}
+
+function toggleSelectAllOnPage(checked) {
+  const pageItems = getCurrentPageItems().items || [];
+  pageItems.forEach((it) => {
+    const key = it._key || '';
+    if (!key) return;
+    if (checked) {
+      selectedItemKeys.add(key);
+    } else {
+      selectedItemKeys.delete(key);
+    }
+  });
+  renderItems();
+}
+
+function selectAllFilteredItems() {
+  (filteredItems || []).forEach((it) => {
+    if (it._key) selectedItemKeys.add(it._key);
+  });
+  renderItems();
+  showToast(`Selected all ${selectedItemKeys.size} matching items`, 'info');
+}
+
+function clearBulkSelection() {
+  selectedItemKeys.clear();
+  renderItems();
+}
+
+function updateBulkCategoryUI() {
+  const countEl = document.getElementById('bulkSelectedCount');
+  const applyBtn = document.getElementById('bulkCategoryApplyBtn');
+  const catInput = document.getElementById('bulkCategoryInput');
+
+  const count = selectedItemKeys.size;
+  if (countEl) countEl.textContent = String(count);
+
+  const hasCategory = catInput ? catInput.value.trim().length > 0 : false;
+  if (applyBtn) {
+    applyBtn.disabled = count === 0 || !hasCategory;
+  }
+}
+
+async function applyBulkCategory() {
+  const catInput = document.getElementById('bulkCategoryInput');
+  const applyBtn = document.getElementById('bulkCategoryApplyBtn');
+  const applyText = document.getElementById('bulkCategoryApplyText');
+
+  const newCategory = (catInput?.value || '').trim();
+  const keys = Array.from(selectedItemKeys);
+
+  if (keys.length === 0) {
+    showToast('Select at least one item first.', 'error');
+    return;
+  }
+  if (!newCategory) {
+    showToast('Please enter or select a Category.', 'error');
+    catInput?.focus();
+    return;
+  }
+
+  if (applyBtn) applyBtn.disabled = true;
+  if (applyText) applyText.textContent = 'Saving...';
+
+  const now = Date.now();
+  const basePath = window.currentDbPath || 'vijaya_holding/items';
+  const multiUpdates = {};
+
+  keys.forEach((key) => {
+    multiUpdates[`${basePath}/${key}/category`] = newCategory;
+    multiUpdates[`${basePath}/${key}/updated_at`] = now;
+    multiUpdates[`${basePath}/${key}/updated_by`] = 'admin';
+  });
+
+  // 1. Update local state & cache immediately
+  const keySet = new Set(keys);
+  allItems.forEach((it) => {
+    if (keySet.has(it._key)) {
+      it.category = newCategory;
+      it.updated_at = now;
+      it.updated_by = 'admin';
+    }
+  });
+  safeCacheItems(allItems);
+  populateCategoryDropdown();
+
+  const finishSuccess = () => {
+    showToast(`Applied "${newCategory}" to ${keys.length} item${keys.length === 1 ? '' : 's'}!`, 'success');
+    if (applyText) applyText.textContent = 'Apply';
+    toggleBulkCategoryMode(false);
+    applyFilters();
+  };
+
+  const fallbackRestMultiPatch = async () => {
+    try {
+      const res = await fetch('https://queuefix-d8ec5-default-rtdb.firebaseio.com/.json', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(multiUpdates),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      finishSuccess();
+    } catch (err) {
+      console.error('Bulk category REST fallback failed:', err);
+      showToast('Updated locally, but server sync had an issue. Please refresh.', 'error');
+      if (applyText) applyText.textContent = 'Apply';
+      if (applyBtn) applyBtn.disabled = false;
+      applyFilters();
+    }
+  };
+
+  // 2. Atomic single multi-path update to Firebase RTDB
+  if (firebaseDb) {
+    try {
+      await firebaseDb.ref().update(multiUpdates);
+      finishSuccess();
+    } catch (err) {
+      console.warn('Firebase SDK bulk update failed, trying REST fallback:', err);
+      await fallbackRestMultiPatch();
+    }
+  } else {
+    await fallbackRestMultiPatch();
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -1577,6 +1836,219 @@ async function saveNewItem(e) {
 }
 
 // --------------------------------------------------------------------------
+// QUICK PRICE EDITOR (4 TIERS - RETAIL, WORK-IN, PRIORITY, TECHNICIAN)
+// --------------------------------------------------------------------------
+let activeQuickPriceKey = null;
+let quickPriceList = [];
+let quickPriceIndex = -1;
+
+function getActiveCatalogItems() {
+  return (filteredItems && filteredItems.length > 0) ? filteredItems : allItems;
+}
+
+function openQuickPriceModal(keyOrItem) {
+  const list = getActiveCatalogItems();
+  let key = (typeof keyOrItem === 'string') ? keyOrItem : (keyOrItem ? keyOrItem._key : null);
+  if (!key && keyOrItem && keyOrItem.sku) {
+    const found = allItems.find(x => x.sku === keyOrItem.sku);
+    if (found) key = found._key;
+  }
+  
+  if (!key) {
+    showToast("Item not found", "error");
+    return;
+  }
+
+  quickPriceList = list;
+  quickPriceIndex = list.findIndex(x => x._key === key);
+  if (quickPriceIndex === -1) {
+    // If not found in current filtered list, search allItems
+    quickPriceIndex = allItems.findIndex(x => x._key === key);
+    quickPriceList = allItems;
+  }
+
+  activeQuickPriceKey = key;
+  populateQuickPriceModal(key);
+
+  const modal = document.getElementById('quickPriceModal');
+  if (modal) {
+    modal.classList.remove('hidden');
+    // Auto-focus and select Retail Price input for instant editing
+    setTimeout(() => {
+      const retailInput = document.getElementById('qpRetailPrice');
+      if (retailInput) {
+        retailInput.focus();
+        retailInput.select();
+      }
+    }, 60);
+  }
+  lucide.createIcons();
+}
+
+function populateQuickPriceModal(key) {
+  const item = allItems.find(it => it._key === key);
+  if (!item) return;
+
+  activeQuickPriceKey = key;
+  document.getElementById('qpItemKey').value = key;
+  document.getElementById('qpItemSku').textContent = item.sku || item.item_code || 'No SKU';
+  document.getElementById('qpItemName').textContent = item.item_name || 'Unnamed Item';
+  document.getElementById('qpItemCategory').textContent = item.category || 'General';
+
+  const qty = getItemQtyNumber(item);
+  const uom = item.uom || '';
+  document.getElementById('qpItemStock').textContent = `Stock: ${qty} ${uom}`.trim();
+
+  // Photo preview
+  const photo = item.photo_url || '';
+  const photoSrc = formatPhotoSrc(photo);
+  const img = document.getElementById('qpItemImg');
+  const placeholder = document.getElementById('qpItemPlaceholder');
+  if (photoSrc) {
+    img.src = photoSrc;
+    img.classList.remove('hidden');
+    placeholder.classList.add('hidden');
+  } else {
+    img.src = '';
+    img.classList.add('hidden');
+    placeholder.classList.remove('hidden');
+  }
+
+  // Populate 4 pricing tiers
+  const retailPrice = item.price || item.itemRetailPrice || '';
+  document.getElementById('qpRetailPrice').value = retailPrice ? String(retailPrice) : '';
+  document.getElementById('qpWorkInPrice').value = item.work_in_price ? String(item.work_in_price) : '';
+  document.getElementById('qpPriorityPrice').value = item.priority_price ? String(item.priority_price) : '';
+  document.getElementById('qpTechnicianPrice').value = item.technician_price ? String(item.technician_price) : '';
+
+  // Badge count and Prev/Next button states
+  const total = quickPriceList.length;
+  const currentPos = (quickPriceIndex >= 0) ? (quickPriceIndex + 1) : 1;
+  const badge = document.getElementById('qpIndexBadge');
+  if (badge) badge.textContent = `${currentPos} / ${total}`;
+
+  const prevBtn = document.getElementById('qpPrevBtn');
+  const nextBtn = document.getElementById('qpNextBtn');
+  if (prevBtn) prevBtn.disabled = (quickPriceIndex <= 0);
+  if (nextBtn) nextBtn.disabled = (quickPriceIndex >= total - 1);
+}
+
+function navigateQuickPrice(delta) {
+  if (!quickPriceList || quickPriceList.length === 0) return;
+  const newIndex = quickPriceIndex + delta;
+  if (newIndex >= 0 && newIndex < quickPriceList.length) {
+    quickPriceIndex = newIndex;
+    const nextItem = quickPriceList[newIndex];
+    if (nextItem && nextItem._key) {
+      populateQuickPriceModal(nextItem._key);
+      const retailInput = document.getElementById('qpRetailPrice');
+      if (retailInput) {
+        retailInput.focus();
+        retailInput.select();
+      }
+    }
+  }
+}
+
+function closeQuickPriceModal() {
+  const modal = document.getElementById('quickPriceModal');
+  if (modal) modal.classList.add('hidden');
+  activeQuickPriceKey = null;
+}
+
+async function saveQuickPrice(e, goNext = false) {
+  if (e && e.preventDefault) e.preventDefault();
+
+  const key = document.getElementById('qpItemKey').value || activeQuickPriceKey;
+  if (!key) {
+    showToast("Missing item key", "error");
+    return;
+  }
+
+  const rawRetail = document.getElementById('qpRetailPrice').value.trim();
+  const rawWorkIn = document.getElementById('qpWorkInPrice').value.trim();
+  const rawPriority = document.getElementById('qpPriorityPrice').value.trim();
+  const rawTech = document.getElementById('qpTechnicianPrice').value.trim();
+
+  const cleanRetailNum = parseFloat(rawRetail.replace(/[^0-9.]/g, '')) || 0;
+
+  const pricePayload = {
+    price: rawRetail,
+    itemRetailPrice: cleanRetailNum,
+    work_in_price: rawWorkIn,
+    priority_price: rawPriority,
+    technician_price: rawTech,
+    updated_at: Date.now(),
+    updated_by: 'admin'
+  };
+
+  // 1. Update in local cache immediately
+  const idx = allItems.findIndex(it => it._key === key);
+  let updatedSku = 'Item';
+  if (idx !== -1) {
+    allItems[idx] = { ...allItems[idx], ...pricePayload };
+    updatedSku = allItems[idx].sku || allItems[idx].item_code || allItems[idx].item_name || 'Item';
+    safeCacheItems(allItems);
+  }
+
+  const fIdx = filteredItems.findIndex(it => it._key === key);
+  if (fIdx !== -1) {
+    filteredItems[fIdx] = { ...filteredItems[fIdx], ...pricePayload };
+  }
+
+  // 2. Re-render table or grid view smoothly
+  const pageItems = getCurrentPageItems();
+  if (currentViewMode === 'table') {
+    renderTableView(pageItems.items);
+  } else {
+    renderGridView(pageItems.items);
+  }
+  renderKPIs();
+  lucide.createIcons();
+
+  // 3. Sync to Firebase Realtime Database
+  const targetPath = `${window.currentDbPath || 'vijaya_holding/items'}/${key}`;
+  if (firebaseDb) {
+    firebaseDb.ref(targetPath).update(pricePayload).catch(err => {
+      console.warn("RTDB price update fallback notice:", err);
+      fetch(`https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pricePayload)
+      }).catch(console.warn);
+    });
+  } else {
+    fetch(`https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(pricePayload)
+    }).catch(console.warn);
+  }
+
+  showToast(`Prices saved for "${updatedSku}"!`, "success");
+
+  // 4. Either move to next item or close
+  if (goNext) {
+    if (quickPriceIndex < quickPriceList.length - 1) {
+      navigateQuickPrice(1);
+    } else {
+      closeQuickPriceModal();
+      showToast("Completed! All items in current list updated.", "info");
+    }
+  } else {
+    closeQuickPriceModal();
+  }
+}
+
+function handleDrawerPriceClick() {
+  if (activeDrawerItem && activeDrawerItem._key) {
+    const key = activeDrawerItem._key;
+    closeDetailDrawer();
+    openQuickPriceModal(key);
+  }
+}
+
+// --------------------------------------------------------------------------
 // EDIT MODAL LOGIC ("only can edit data")
 // --------------------------------------------------------------------------
 function openEditModal(key) {
@@ -1610,6 +2082,8 @@ function openEditModal(key) {
     note.textContent = "Select a JPG, PNG, or WebP photo to update this item's image.";
     note.className = "text-[11px] text-slate-400";
   }
+
+  updateEditModalApprovalBanner(item);
 
   document.getElementById('editModal').classList.remove('hidden');
   lucide.createIcons();
@@ -2018,8 +2492,10 @@ function openDetailDrawer(itemOrKey) {
   }
 
   const editBtn = document.getElementById('drawerEditBtn');
+  const isEditable = Boolean(item._key && allItems.some(x => x._key === item._key));
+
   if (editBtn) {
-    if (item._key && allItems.some(x => x._key === item._key)) {
+    if (isEditable) {
       editBtn.classList.remove('hidden');
       editBtn.onclick = () => {
         closeDetailDrawer();
@@ -3198,13 +3674,16 @@ function renderDateModalItems() {
 
   let html = '';
   filtered.forEach(ev => {
-    let actionBadge = '';
-    if (ev.action === 'ADDED') {
-      actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Added</span>';
+    if (ev.action === 'ADDED' || ev.action === 'STOCK_ADDED' || ev.action === 'STOCK_IN') {
+      actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">' + (ev.action === 'ADDED' ? 'Added' : '+Stock In') + '</span>';
+    } else if (ev.action === 'STOCK_DEDUCTED' || ev.action === 'STOCK_OUT') {
+      actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">-Stock Out</span>';
     } else if (ev.action === 'MODIFIED') {
       actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Updated</span>';
     } else if (ev.action === 'DELETED') {
       actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-200">Removed</span>';
+    } else {
+      actionBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200">${escapeHtml(ev.action)}</span>`;
     }
 
     const priceNum = Number(ev.price);
@@ -3636,6 +4115,11 @@ function escapeHtml(str) {
 window.addEventListener('keydown', (e) => {
   // Escape closes open modals and drawers
   if (e.key === 'Escape') {
+    const qpModal = document.getElementById('quickPriceModal');
+    if (qpModal && !qpModal.classList.contains('hidden')) {
+      closeQuickPriceModal();
+      return;
+    }
     const lightbox = document.getElementById('lightboxModal');
     if (lightbox && !lightbox.classList.contains('hidden')) {
       closeLightbox();
@@ -3648,9 +4132,31 @@ window.addEventListener('keydown', (e) => {
     }
     closeDeleteModal();
     closeDateItemsModal();
+    closeApprovalModal();
     closeAddModal();
     closeEditModal();
     return;
+  }
+
+  // Quick Price Modal keyboard shortcuts
+  const qpModal = document.getElementById('quickPriceModal');
+  const qpOpen = qpModal && !qpModal.classList.contains('hidden');
+  if (qpOpen) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      saveQuickPrice(e, true);
+      return;
+    }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowUp') && (e.altKey || e.ctrlKey)) {
+      e.preventDefault();
+      navigateQuickPrice(-1);
+      return;
+    }
+    if ((e.key === 'ArrowRight' || e.key === 'ArrowDown') && (e.altKey || e.ctrlKey)) {
+      e.preventDefault();
+      navigateQuickPrice(1);
+      return;
+    }
   }
 
   // Don't paginate if user is typing in an input, textarea, or select
@@ -3664,13 +4170,15 @@ window.addEventListener('keydown', (e) => {
   const lightbox = document.getElementById('lightboxModal');
   const dateItemsModal = document.getElementById('dateItemsModal');
   const deleteModal = document.getElementById('deleteModal');
+  const approvalModal = document.getElementById('approvalModal');
   const addModalOpen = addModal && !addModal.classList.contains('hidden');
   const editModalOpen = editModal && !editModal.classList.contains('hidden');
   const drawerOpen = drawer && !drawer.classList.contains('hidden');
   const lightboxOpen = lightbox && !lightbox.classList.contains('hidden');
   const dateItemsModalOpen = dateItemsModal && !dateItemsModal.classList.contains('hidden');
   const deleteModalOpen = deleteModal && !deleteModal.classList.contains('hidden');
-  if (addModalOpen || editModalOpen || drawerOpen || lightboxOpen || dateItemsModalOpen || deleteModalOpen) return;
+  const approvalModalOpen = approvalModal && !approvalModal.classList.contains('hidden');
+  if (addModalOpen || editModalOpen || drawerOpen || lightboxOpen || dateItemsModalOpen || deleteModalOpen || approvalModalOpen || qpOpen) return;
 
   if (e.key === 'ArrowLeft') {
     goToPage(currentPage - 1);
@@ -3678,6 +4186,314 @@ window.addEventListener('keydown', (e) => {
     goToPage(currentPage + 1);
   }
 });
+
+// --------------------------------------------------------------------------
+// ADMIN APPROVAL NOTIFICATIONS & MANUAL FLAG REMOVAL
+// --------------------------------------------------------------------------
+function isItemApprovalPending(item) {
+  if (!item || typeof item !== 'object') return false;
+  const raw = item.need_admin_approval;
+  return raw === true || String(raw || '').trim().toLowerCase() === 'true';
+}
+
+function getPendingApprovalItems() {
+  return allItems
+    .filter(isItemApprovalPending)
+    .sort((a, b) => {
+      const tA = Number(a.admin_approval_requested_at || a.updated_at || a.timestamp || 0);
+      const tB = Number(b.admin_approval_requested_at || b.updated_at || b.timestamp || 0);
+      return tB - tA;
+    });
+}
+
+function formatApprovalTime(rawTs) {
+  const num = Number(rawTs || 0);
+  if (!num || Number.isNaN(num)) return '';
+  try {
+    return new Date(num).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  } catch (_) {
+    return '';
+  }
+}
+
+function updateApprovalNotifications() {
+  const pending = getPendingApprovalItems();
+  const count = pending.length;
+
+  const countBadge = document.getElementById('approvalNotifCount');
+  const bellBtn = document.getElementById('approvalNotifBtn');
+  const modalCountBadge = document.getElementById('approvalModalCountBadge');
+
+  if (countBadge) {
+    countBadge.textContent = count > 99 ? '99+' : String(count);
+    if (count > 0) {
+      countBadge.classList.remove('hidden');
+    } else {
+      countBadge.classList.add('hidden');
+    }
+  }
+
+  if (bellBtn) {
+    if (count > 0) {
+      bellBtn.classList.add('text-amber-700', 'bg-amber-50');
+      bellBtn.classList.remove('text-slate-500');
+      bellBtn.title = `${count} item${count === 1 ? '' : 's'} waiting for Admin Approval`;
+    } else {
+      bellBtn.classList.remove('text-amber-700', 'bg-amber-50');
+      bellBtn.classList.add('text-slate-500');
+      bellBtn.title = 'Admin Approval Requests (0)';
+    }
+  }
+
+  if (modalCountBadge) {
+    modalCountBadge.textContent = String(count);
+  }
+
+  // If approval modal is open, keep it synced live
+  const modal = document.getElementById('approvalModal');
+  if (modal && !modal.classList.contains('hidden')) {
+    renderApprovalModalList();
+  }
+
+  // If edit modal is open, keep its banner synced live
+  const editModal = document.getElementById('editModal');
+  if (editModal && !editModal.classList.contains('hidden')) {
+    const keyEl = document.getElementById('editItemKey');
+    const currentKey = keyEl ? keyEl.value : '';
+    if (currentKey) {
+      const currentItem = allItems.find((it) => it._key === currentKey);
+      if (currentItem) updateEditModalApprovalBanner(currentItem);
+    }
+  }
+}
+
+function updateEditModalApprovalBanner(item) {
+  const banner = document.getElementById('editApprovalBanner');
+  const commentEl = document.getElementById('editApprovalComment');
+  const metaEl = document.getElementById('editApprovalMeta');
+  if (!banner) return;
+
+  if (isItemApprovalPending(item)) {
+    const comment = String(item.admin_approval_comment || '').trim();
+    const reqBy = String(item.admin_approval_requested_by || '').trim();
+    const reqTime = formatApprovalTime(item.admin_approval_requested_at);
+    const metaParts = [];
+    if (reqBy) metaParts.push(`By ${reqBy}`);
+    if (reqTime) metaParts.push(reqTime);
+
+    if (commentEl) {
+      commentEl.textContent = comment ? `Comment: ${comment}` : 'No comment provided.';
+    }
+    if (metaEl) {
+      metaEl.textContent = metaParts.length > 0 ? `(${metaParts.join(' • ')})` : '';
+    }
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+function openApprovalModal() {
+  renderApprovalModalList();
+  const modal = document.getElementById('approvalModal');
+  if (modal) modal.classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function closeApprovalModal() {
+  const modal = document.getElementById('approvalModal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function renderApprovalModalList() {
+  const listEl = document.getElementById('approvalModalList');
+  const modalCountBadge = document.getElementById('approvalModalCountBadge');
+  if (!listEl) return;
+
+  const pending = getPendingApprovalItems();
+  if (modalCountBadge) modalCountBadge.textContent = String(pending.length);
+
+  if (pending.length === 0) {
+    listEl.innerHTML = `
+      <div class="py-12 text-center">
+        <div class="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3 border border-emerald-200">
+          <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+        </div>
+        <h3 class="text-sm font-bold text-slate-800">All Caught Up!</h3>
+        <p class="text-xs text-slate-500 mt-1">There are no items currently waiting for admin approval.</p>
+      </div>
+    `;
+    lucide.createIcons();
+    return;
+  }
+
+  listEl.innerHTML = pending.map((it) => {
+    const key = it._key || '';
+    const name = it.item_name || 'Unnamed Item';
+    const sku = it.sku || it.item_code || '-';
+    const category = it.category || '';
+    const model = it.model || '';
+    const qtyNum = getItemQtyNumber(it);
+    const uom = it.uom || '';
+    const price = it.price || it.itemRetailPrice || '0';
+    const photo = it.photo_url || '';
+    const photoSrc = formatPhotoSrc(photo);
+    const comment = String(it.admin_approval_comment || '').trim();
+    const reqBy = String(it.admin_approval_requested_by || '').trim();
+    const reqTime = formatApprovalTime(it.admin_approval_requested_at || it.updated_at);
+
+    const imgHtml = (photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://'))))
+      ? `<div class="w-12 h-12 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative flex items-center justify-center">
+          <img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Thumbnail" class="w-full h-full object-cover ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');" />
+          <div class="${photoSrc ? 'hidden' : ''} placeholder-avatar w-full h-full flex items-center justify-center text-slate-300 absolute inset-0"><i data-lucide="package" class="w-5 h-5"></i></div>
+        </div>`
+      : `<div class="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-300 shrink-0">
+          <i data-lucide="package" class="w-5 h-5"></i>
+        </div>`;
+
+    return `
+      <div class="bg-white border border-amber-200 rounded-xl p-3.5 sm:p-4 shadow-2xs hover:border-amber-400 transition-colors">
+        <div class="flex items-start gap-3">
+          ${imgHtml}
+          <div class="min-w-0 flex-1">
+            <div class="flex items-start justify-between gap-2 flex-wrap">
+              <div class="min-w-0">
+                <h4 class="text-sm font-bold text-slate-900 leading-snug break-words">${escapeHtml(name)}</h4>
+                <div class="flex items-center gap-1.5 flex-wrap mt-1">
+                  <span class="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">${escapeHtml(sku)}</span>
+                  ${category ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">${escapeHtml(category)}</span>` : ''}
+                  ${model ? `<span class="text-[10px] text-slate-500">Model: ${escapeHtml(model)}</span>` : ''}
+                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Qty: ${qtyNum} ${escapeHtml(uom)}</span>
+                  <span class="text-[10px] font-semibold text-emerald-700">Rs. ${escapeHtml(String(price))}</span>
+                </div>
+              </div>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                <i data-lucide="shield-alert" class="w-3 h-3"></i> Pending
+              </span>
+            </div>
+
+            <!-- Comment Box -->
+            <div class="mt-2.5 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200/80">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-0.5">Comment</div>
+              <div class="text-xs text-slate-800 font-medium break-words">
+                ${comment ? escapeHtml(comment) : '<span class="italic text-slate-400">No comment provided</span>'}
+              </div>
+              ${(reqBy || reqTime) ? `
+                <div class="text-[10px] text-amber-800/80 mt-1 flex items-center gap-2 flex-wrap">
+                  ${reqBy ? `<span>Requested by: <strong>${escapeHtml(reqBy)}</strong></span>` : ''}
+                  ${reqTime ? `<span>• ${escapeHtml(reqTime)}</span>` : ''}
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- Actions -->
+            <div class="mt-3 flex items-center justify-end gap-2 flex-wrap">
+              <button
+                type="button"
+                onclick="editItemFromApprovalModal('${escapeHtml(key)}')"
+                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+              >
+                <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                <span>Edit Item</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  lucide.createIcons();
+}
+
+function editItemFromApprovalModal(key) {
+  closeApprovalModal();
+  openEditModal(key);
+}
+
+function removeAdminApprovalFlagFromEditModal() {
+  const keyEl = document.getElementById('editItemKey');
+  const key = keyEl ? keyEl.value : '';
+  if (!key) return;
+  removeAdminApprovalFlag(key);
+}
+
+async function removeAdminApprovalFlag(key) {
+  const item = allItems.find((it) => it._key === key);
+  const itemName = item ? (item.item_name || item.sku || 'this item') : 'this item';
+
+  if (!confirm(`Remove Admin Approval flag from "${itemName}"?`)) {
+    return;
+  }
+
+  const clearPayload = {
+    need_admin_approval: false,
+    admin_approval_comment: '',
+    admin_approval_cleared_at: Date.now(),
+    admin_approval_cleared_by: 'admin',
+    updated_at: Date.now(),
+    updated_by: 'admin'
+  };
+
+  // 1. Update local state immediately
+  const idx = allItems.findIndex((it) => it._key === key);
+  if (idx !== -1) {
+    allItems[idx] = { ...allItems[idx], ...clearPayload };
+    safeCacheItems(allItems);
+  }
+  applyFilters(false);
+
+  // 2. Sync to Firebase RTDB
+  const targetPath = `${window.currentDbPath || 'vijaya_holding/items'}/${key}`;
+  const notifyPayload = { item_key: key, cleared: true, ts: Date.now() };
+
+  const fallbackPatch = async () => {
+    try {
+      const res = await fetch(
+        `https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(clearPayload)
+        }
+      );
+      if (res.ok) {
+        fetch(
+          'https://queuefix-d8ec5-default-rtdb.firebaseio.com/vijaya_holding/last_approval_change.json',
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(notifyPayload)
+          }
+        ).catch(() => {});
+        showToast(`Admin approval flag removed for "${itemName}"`, "success");
+      } else {
+        throw new Error(`HTTP ${res.status}`);
+      }
+    } catch (err) {
+      console.warn("Remove flag REST fallback notice:", err);
+      showToast("Flag cleared locally; sync will retry.", "info");
+    }
+  };
+
+  if (firebaseDb) {
+    try {
+      await firebaseDb.ref(targetPath).update(clearPayload);
+      firebaseDb.ref('vijaya_holding/last_approval_change').set(notifyPayload).catch(() => {});
+      showToast(`Admin approval flag removed for "${itemName}"`, "success");
+    } catch (err) {
+      console.warn("Firebase SDK flag clear notice:", err);
+      await fallbackPatch();
+    }
+  } else {
+    await fallbackPatch();
+  }
+}
 
 // Handle responsive pagination on device rotation / resize
 window.addEventListener('resize', () => {

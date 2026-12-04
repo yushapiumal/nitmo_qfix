@@ -20,6 +20,8 @@ import 'package:qfix_nitmo_new/helper/firebase_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/items_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/suggestions_helper.dart';
 import 'package:qfix_nitmo_new/helper/sku_generator_helper.dart';
+import 'package:qfix_nitmo_new/helper/stock_log_helper.dart';
+import 'package:qfix_nitmo_new/helper/admin_approval_helper.dart';
 
 class MobileNewItemScreen extends StatefulWidget {
   final Map<String, dynamic>? itemToEdit;
@@ -59,6 +61,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
   final TextEditingController technicianPriceController = TextEditingController();
   final TextEditingController categoryController = TextEditingController();
   final TextEditingController modelController = TextEditingController();
+  final TextEditingController ccCodeController = TextEditingController();
   final TextEditingController subCategoryController = TextEditingController();
   final TextEditingController optionsController = TextEditingController(); // Item Options
   final TextEditingController itemDetailController = TextEditingController();
@@ -74,6 +77,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
   final FocusNode technicianPriceFocusNode = FocusNode();
   final FocusNode categoryFocusNode = FocusNode();
   final FocusNode modelFocusNode = FocusNode();
+  final FocusNode ccCodeFocusNode = FocusNode();
   final FocusNode subCategoryFocusNode = FocusNode();
   final FocusNode optionsFocusNode = FocusNode();
   final FocusNode itemLocationFocusNode = FocusNode();
@@ -88,6 +92,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
   final Set<String> _technicianPriceSuggestions = {};
   final Set<String> _categorySuggestions = {};
   final Set<String> _modelSuggestions = {};
+  final Set<String> _ccCodeSuggestions = {};
   final Set<String> _subCategorySuggestions = {};
   final Set<String> _optionsSuggestions = {};
   final Set<String> _locationSuggestions = {};
@@ -102,6 +107,15 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
   Timer? _itemTimer;
   int _secondsElapsed = 0;
   int _todayItemCount = 0;
+
+  // Admin Approval state
+  bool _needAdminApproval = false;
+  final TextEditingController _adminApprovalCommentController =
+      TextEditingController();
+  bool _isAdminApprovalPending = false;
+  String _pendingApprovalComment = '';
+  String _pendingApprovalRequestedBy = '';
+  StreamSubscription<DatabaseEvent>? _approvalFlagSub;
 
   bool get isEditMode => widget.itemToEdit != null && !widget.isClone;
 
@@ -181,6 +195,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
     priceFocusNode.addListener(() => setState(() {}));
     categoryFocusNode.addListener(() => setState(() {}));
     modelFocusNode.addListener(() => setState(() {}));
+    ccCodeFocusNode.addListener(() => setState(() {}));
     subCategoryFocusNode.addListener(() => setState(() {}));
     optionsFocusNode.addListener(() => setState(() {}));
     itemLocationFocusNode.addListener(() => setState(() {}));
@@ -203,6 +218,8 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
           (item['technician_price'] ?? '').toString();
       categoryController.text = (item['category'] ?? '').toString();
       modelController.text = (item['model'] ?? '').toString();
+      ccCodeController.text =
+          (item['cc_code'] ?? item['ccCode'] ?? '').toString();
       subCategoryController.text = (item['sub_category'] ?? '').toString();
       itemLocationController.text = (item['location'] ?? '').toString();
       itemDetailController.text = (item['description'] ?? '').toString();
@@ -255,6 +272,41 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
             _base64Image = photo;
           }
         }
+
+        // Load admin approval pending status
+        _isAdminApprovalPending = AdminApprovalHelper.isPending(item);
+        _pendingApprovalComment = AdminApprovalHelper.getComment(item);
+        _pendingApprovalRequestedBy = AdminApprovalHelper.getRequestedBy(item);
+
+        final editKey = (widget.editKey ??
+                (item['_key'] ?? item['timestamp'])?.toString() ??
+                '')
+            .trim();
+        if (editKey.isNotEmpty) {
+          _approvalFlagSub = FirebaseDatabase.instance
+              .ref('vijaya_holding/items')
+              .child(editKey)
+              .onValue
+              .listen((event) {
+            if (!mounted) return;
+            if (event.snapshot.value is Map) {
+              final liveItem =
+                  Map<String, dynamic>.from(event.snapshot.value as Map);
+              final livePending = AdminApprovalHelper.isPending(liveItem);
+              final liveComment = AdminApprovalHelper.getComment(liveItem);
+              final liveReqBy = AdminApprovalHelper.getRequestedBy(liveItem);
+              if (livePending != _isAdminApprovalPending ||
+                  liveComment != _pendingApprovalComment ||
+                  liveReqBy != _pendingApprovalRequestedBy) {
+                setState(() {
+                  _isAdminApprovalPending = livePending;
+                  _pendingApprovalComment = liveComment;
+                  _pendingApprovalRequestedBy = liveReqBy;
+                });
+              }
+            }
+          });
+        }
       }
     }
 
@@ -275,6 +327,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       _technicianPriceSuggestions.addAll(SuggestionsHelper.instance.technicianPriceSuggestions);
       _categorySuggestions.addAll(SuggestionsHelper.instance.categorySuggestions);
       _modelSuggestions.addAll(SuggestionsHelper.instance.modelSuggestions);
+      _ccCodeSuggestions.addAll(SuggestionsHelper.instance.ccCodeSuggestions);
       _subCategorySuggestions.addAll(SuggestionsHelper.instance.subCategorySuggestions);
       _optionsSuggestions.addAll(SuggestionsHelper.instance.optionsSuggestions);
       _locationSuggestions.addAll(SuggestionsHelper.instance.locationSuggestions);
@@ -337,6 +390,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
     final tech = (data['technician_price'] ?? '').toString().trim();
     final cat = (data['category'] ?? '').toString().trim();
     final model = (data['model'] ?? '').toString().trim();
+    final ccCode = (data['cc_code'] ?? data['ccCode'] ?? '').toString().trim();
     final subCat = (data['sub_category'] ?? '').toString().trim();
     final opts = (data['options'] ?? data['item_options'] ?? '').toString().trim();
     final opt1 = (data['option_1'] ?? '').toString().trim();
@@ -353,6 +407,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
     if (tech.isNotEmpty) _technicianPriceSuggestions.add(tech);
     if (cat.isNotEmpty) _categorySuggestions.add(cat);
     if (model.isNotEmpty) _modelSuggestions.add(model);
+    if (ccCode.isNotEmpty) _ccCodeSuggestions.add(ccCode);
     if (subCat.isNotEmpty) _subCategorySuggestions.add(subCat);
     if (opts.isNotEmpty) _optionsSuggestions.add(opts);
     if (opt1.isNotEmpty) _optionsSuggestions.add(opt1);
@@ -374,6 +429,8 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
   @override
   void dispose() {
     _itemTimer?.cancel();
+    _approvalFlagSub?.cancel();
+    _adminApprovalCommentController.dispose();
     _animationController?.dispose();
     itemCodeController.dispose();
     itemNameController.dispose();
@@ -384,6 +441,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
     technicianPriceController.dispose();
     categoryController.dispose();
     modelController.dispose();
+    ccCodeController.dispose();
     subCategoryController.dispose();
     optionsController.dispose();
     itemDetailController.dispose();
@@ -397,6 +455,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
     technicianPriceFocusNode.dispose();
     categoryFocusNode.dispose();
     modelFocusNode.dispose();
+    ccCodeFocusNode.dispose();
     subCategoryFocusNode.dispose();
     optionsFocusNode.dispose();
     itemLocationFocusNode.dispose();
@@ -1030,8 +1089,14 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       }
 
       final String finalSku = itemCodeController.text.trim();
+      final String currentUserName = (storage.getItem('user_name') ??
+              storage.getItem('name') ??
+              storage.getItem('userId') ??
+              'User')
+          .toString()
+          .trim();
 
-      final itemData = {
+      final Map<String, dynamic> itemData = {
         '_key': newKey,
         'sku': finalSku,
         'item_code': finalSku,
@@ -1045,6 +1110,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         'technician_price': technicianPriceController.text.trim(),
         'category': categoryController.text.trim(),
         'model': modelController.text.trim(),
+        'cc_code': ccCodeController.text.trim(),
         'sub_category': subCategoryController.text.trim(),
         'options': optionsController.text.trim(),
         'item_options': optionsController.text.trim(),
@@ -1061,8 +1127,13 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                 DateTime.now().millisecondsSinceEpoch)
             : DateTime.now().millisecondsSinceEpoch,
         'updated_at': DateTime.now().millisecondsSinceEpoch,
-        'created_by': (storage.getItem('user_name') ?? storage.getItem('name') ?? storage.getItem('userId') ?? 'User').toString().trim(),
-        'createdBy': (storage.getItem('user_name') ?? storage.getItem('name') ?? storage.getItem('userId') ?? 'User').toString().trim(),
+        'created_by': currentUserName,
+        'createdBy': currentUserName,
+        if (_needAdminApproval)
+          ...AdminApprovalHelper.buildFlagPayload(
+            comment: _adminApprovalCommentController.text,
+            requestedBy: currentUserName,
+          ),
       };
 
       // 1. Update or Insert in Local Storage
@@ -1081,6 +1152,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         final currentOptions = optionsController.text.trim().toLowerCase();
         final currentCat = categoryController.text.trim().toLowerCase();
         final currentModel = modelController.text.trim().toLowerCase();
+        final currentCcCode = ccCodeController.text.trim().toLowerCase();
         final currentSubCat = subCategoryController.text.trim().toLowerCase();
         final currentLoc = itemLocationController.text.trim().toLowerCase();
         final currentUom = ((uomDropdownValue == "Please select uom" ||
@@ -1140,6 +1212,10 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                 .toString()
                 .trim()
                 .toLowerCase();
+            final eCcCode = (existing['cc_code'] ?? existing['ccCode'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
             final eSubCat = (existing['sub_category'] ?? '')
                 .toString()
                 .trim()
@@ -1172,6 +1248,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                   (eOptions != currentOptions) ||
                   (eCat != currentCat) ||
                   (eModel != currentModel) ||
+                  (eCcCode != currentCcCode) ||
                   (eSubCat != currentSubCat) ||
                   (eLoc != currentLoc) ||
                   (eUom != currentUom) ||
@@ -1251,26 +1328,74 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       }
       await ItemsStorageHelper.instance.setItems(currentList);
 
-      // 2. Sync to Firebase Realtime Database in background without blocking
+      // 2. Sync to Firebase Realtime Database reliably (REST-first with SDK fallback)
       if (isEditing && editKey.isNotEmpty) {
-        FirebaseDatabase.instance
-            .ref('vijaya_holding/items')
-            .child(editKey)
-            .update(itemData)
-            .catchError((e) {
-          print("Firebase edit error: $e");
-        });
+        final bool saved = await AdminApprovalHelper.saveItemToRtdb(
+          itemKey: editKey,
+          data: itemData,
+          isEdit: true,
+        );
+        if (!saved) {
+          if (mounted) {
+            setState(() => btnDisable = false);
+            _showFeedbackSnackBar(
+              "Failed to save changes to database. Please check internet and try again.",
+              isError: true,
+            );
+          }
+          return;
+        }
+
+        // Log quantity change if edited
+        final int prevQty = int.tryParse(
+          (widget.itemToEdit?['quantity'] ?? widget.itemToEdit?['itemQuantity'] ?? '0').toString(),
+        ) ?? 0;
+        final int currentNewQty = int.tryParse(quantityController.text.trim()) ?? 0;
+        if (prevQty != currentNewQty) {
+          StockLogHelper.logStockChange(
+            itemKey: editKey,
+            itemName: itemNameController.text.trim(),
+            sku: finalSku,
+            previousQty: prevQty,
+            newQty: currentNewQty,
+            category: categoryController.text.trim(),
+            model: modelController.text.trim(),
+            reason: 'Item Updated via Mobile App',
+          );
+        }
       } else {
-        FirebaseDatabase.instance
-            .ref('vijaya_holding/items')
-            .child(newKey)
-            .set({
-              ...itemData,
-              'created_at': ServerValue.timestamp,
-            })
-            .catchError((e) {
-              print("Firebase sync error: $e");
-            });
+        final Map<String, dynamic> createPayload = {
+          ...itemData,
+          'created_at': DateTime.now().millisecondsSinceEpoch,
+        };
+        final bool saved = await AdminApprovalHelper.saveItemToRtdb(
+          itemKey: newKey,
+          data: createPayload,
+          isEdit: false,
+        );
+        if (!saved) {
+          if (mounted) {
+            setState(() => btnDisable = false);
+            _showFeedbackSnackBar(
+              "Failed to save item to database. Please check internet and try again.",
+              isError: true,
+            );
+          }
+          return;
+        }
+
+        // Log initial stock for new item
+        final int currentNewQty = int.tryParse(quantityController.text.trim()) ?? 0;
+        if (currentNewQty > 0) {
+          StockLogHelper.logNewItemStock(
+            itemKey: newKey,
+            itemName: itemNameController.text.trim(),
+            sku: finalSku,
+            initialQty: currentNewQty,
+            category: categoryController.text.trim(),
+            model: modelController.text.trim(),
+          );
+        }
       }
 
       // 3. Optional sync to backend API if item_code is present (non-blocking)
@@ -1291,6 +1416,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         technicianPrice: technicianPriceController.text,
         category: categoryController.text,
         model: modelController.text,
+        ccCode: ccCodeController.text,
         subCategory: subCategoryController.text,
         options: optionsController.text,
         location: itemLocationController.text,
@@ -1332,6 +1458,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         technicianPriceController.clear();
         categoryController.clear();
         modelController.clear();
+        ccCodeController.clear();
         subCategoryController.clear();
         optionsController.clear();
         _selectedImageFile = null;
@@ -1340,6 +1467,8 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         uomDropdownValue = "Please select uom";
         itemSelected = false;
         itemDetailController.clear();
+        _needAdminApproval = false;
+        _adminApprovalCommentController.clear();
         btnDisable = false;
       });
 
@@ -1490,8 +1619,37 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
             key: formKey,
             child: Column(
               children: [
+                // Admin Approval Pending banner at the very top when flagged
+                if (_isAdminApprovalPending)
+                  AdminApprovalPendingBanner(
+                    comment: _pendingApprovalComment,
+                    requestedBy: _pendingApprovalRequestedBy,
+                    margin: EdgeInsets.fromLTRB(
+                      MediaQuery.of(context).size.width / 12,
+                      0,
+                      MediaQuery.of(context).size.width / 12,
+                      12,
+                    ),
+                  ),
+
                 // Photo upload field (take photo / choose from gallery)
                 _buildPhotoUploadField(),
+
+                // Need Admin Approval checkbox + optional comment (before text fields)
+                if (!_isAdminApprovalPending)
+                  AdminApprovalCheckboxSection(
+                    value: _needAdminApproval,
+                    onChanged: (val) {
+                      setState(() {
+                        _needAdminApproval = val;
+                      });
+                    },
+                    commentController: _adminApprovalCommentController,
+                    margin: EdgeInsets.symmetric(
+                      horizontal: MediaQuery.of(context).size.width / 12,
+                      vertical: 8,
+                    ),
+                  ),
 
                 // Item Name (manual type + suggestions)
                 _buildField(
@@ -1572,6 +1730,16 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                   labelText: "Model",
                   hintText: "Type model or tap scan icon",
                   scanable: true,
+                ),
+
+                // CC Code (accepts both text and numbers + suggestions)
+                _buildField(
+                  controller: ccCodeController,
+                  focusNode: ccCodeFocusNode,
+                  suggestions: _ccCodeSuggestions,
+                  labelText: "CC Code",
+                  hintText: "Enter CC code (text & numbers)",
+                  keyboardType: TextInputType.text,
                 ),
 
                 // Sub Category (manual type + suggestions)

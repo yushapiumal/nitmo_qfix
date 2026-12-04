@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +13,11 @@ import 'package:qfix_nitmo_new/helper/suggestions_helper.dart';
 import 'package:qfix_nitmo_new/helper/firebase_storage_helper.dart';
 import 'package:qfix_nitmo_new/screens/addNewItemScreen/addNewItemScreen.dart';
 import 'package:qfix_nitmo_new/helper/barcode_printer_helper.dart';
+import 'package:qfix_nitmo_new/helper/item_search_helper.dart';
+import 'package:qfix_nitmo_new/helper/stock_log_helper.dart';
+import 'package:qfix_nitmo_new/helper/admin_approval_helper.dart';
+import 'package:qfix_nitmo_new/screens/stockInOutScreen/stockInOutScreen.dart';
+import 'package:flutter/services.dart';
 import 'package:localstorage/localstorage.dart';
 
 class DashScreen extends StatefulWidget {
@@ -26,17 +30,28 @@ class DashScreen extends StatefulWidget {
 
 class _DashScreenState extends State<DashScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   StreamSubscription<DatabaseEvent>? _firebaseSubscription;
-  Timer? _searchDebounce;
+  StreamSubscription<DatabaseEvent>? _firebaseChangedSubscription;
+  Timer? _suggestionDebounce;
+  final ItemSearchIndex _searchIndex = ItemSearchIndex();
   List<Map<String, dynamic>> _items = [];
+  List<IndexedInventoryItem> _suggestions = const [];
+  List<String> _categorySuggestions = const [];
+  List<Map<String, dynamic>> _searchResults = const [];
+  String? _typoSuggestion;
+  bool _isTypoCorrected = false;
+  String _typingQuery = "";
+  String _submittedQuery = "";
+  bool _showSuggestions = false;
+  bool _isSearchFocused = false;
   bool _isLoading = true;
   bool _isLoadingMore = false;
   bool _isSearchingDb = false;
   bool _hasMore = true;
   int _totalDbCount = 0;
   String? _oldestKey;
-  String _searchQuery = "";
   String? _firebaseStatusMessage;
   final LocalStorage _localStorage = LocalStorage('qfix');
   String _currentUserName = "";
@@ -49,11 +64,25 @@ class _DashScreenState extends State<DashScreen> {
     PaintingBinding.instance.imageCache.maximumSizeBytes = 40 * 1024 * 1024;
     PaintingBinding.instance.imageCache.maximumSize = 100;
 
+    _searchFocusNode.addListener(() {
+      if (!mounted) return;
+      final hasFocus = _searchFocusNode.hasFocus;
+      setState(() {
+        _isSearchFocused = hasFocus;
+        if (hasFocus && _typingQuery.trim().isNotEmpty) {
+          _showSuggestions = true;
+          _suggestions = _searchIndex.getSuggestions(_typingQuery, limit: 8);
+          _categorySuggestions =
+              _searchIndex.getCategorySuggestions(_typingQuery, limit: 2);
+        }
+      });
+    });
+
     _scrollController.addListener(() {
       if (_scrollController.hasClients &&
           _scrollController.position.pixels >=
               _scrollController.position.maxScrollExtent - 250) {
-        if (!_isLoadingMore && _hasMore && _searchQuery.isEmpty) {
+        if (!_isLoadingMore && _hasMore && _submittedQuery.isEmpty) {
           _loadMoreItems();
         }
       }
@@ -233,9 +262,39 @@ class _DashScreenState extends State<DashScreen> {
         if (existingIdx == -1 && mounted) {
           setState(() {
             _items.insert(0, item);
+            _rebuildSearchIndex();
           });
           ItemsStorageHelper.instance.setItems(_items);
           _calculateTodayUserCount();
+        }
+      }
+    });
+
+    // Listen only to tiny lightweight notification node instead of the full items tree
+    // so the RTDB WebSocket never gets saturated downloading thousands of items.
+    _firebaseChangedSubscription?.cancel();
+    _firebaseChangedSubscription = FirebaseDatabase.instance
+        .ref('vijaya_holding/last_approval_change')
+        .onValue
+        .listen((event) async {
+      final val = event.snapshot.value;
+      if (val is Map) {
+        final key = (val['item_key'] ?? '').toString().trim();
+        if (key.isEmpty) return;
+        final updatedItem = await AdminApprovalHelper.fetchItemFromRtdb(key);
+        if (updatedItem != null && mounted) {
+          final existingIdx = _items.indexWhere(
+            (e) =>
+                (e['_key']?.toString() == key ||
+                    e['timestamp']?.toString() == key),
+          );
+          if (existingIdx != -1) {
+            setState(() {
+              _items[existingIdx] = updatedItem;
+              _rebuildSearchIndex();
+            });
+            ItemsStorageHelper.instance.setItems(_items);
+          }
         }
       }
     });
@@ -243,25 +302,140 @@ class _DashScreenState extends State<DashScreen> {
 
   @override
   void dispose() {
-    _searchDebounce?.cancel();
+    _suggestionDebounce?.cancel();
     _firebaseSubscription?.cancel();
+    _firebaseChangedSubscription?.cancel();
     _searchController.dispose();
+    _searchFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _onSearchChanged(String val) {
-    final query = val.trim().toLowerCase();
-    setState(() {
-      _searchQuery = query;
-    });
+  /// Rebuilds the lightweight search index whenever `_items` changes and
+  /// refreshes active submitted results or open suggestions without lag.
+  void _rebuildSearchIndex() {
+    _searchIndex.rebuild(_items);
+    if (_submittedQuery.isNotEmpty) {
+      final res = _searchIndex.search(_submittedQuery);
+      _searchResults = res.items;
+      _typoSuggestion = res.typoSuggestion;
+      _isTypoCorrected = res.isTypoCorrected;
+    }
+    if (_showSuggestions && _typingQuery.trim().isNotEmpty) {
+      _suggestions = _searchIndex.getSuggestions(_typingQuery, limit: 8);
+      _categorySuggestions =
+          _searchIndex.getCategorySuggestions(_typingQuery, limit: 2);
+    }
+  }
 
-    _searchDebounce?.cancel();
-    if (query.length >= 2) {
-      _searchDebounce = Timer(const Duration(milliseconds: 300), () {
-        _searchFirebaseDb(query);
+  /// Google-style typing handler:
+  /// Only updates lightweight text suggestions after a short 150ms debounce.
+  /// Never re-filters full item cards, images, or typo checks while typing!
+  void _onSearchChanged(String val) {
+    final trimmed = val.trim();
+    _suggestionDebounce?.cancel();
+
+    if (trimmed.isEmpty) {
+      setState(() {
+        _typingQuery = "";
+        _submittedQuery = "";
+        _suggestions = const [];
+        _categorySuggestions = const [];
+        _searchResults = const [];
+        _typoSuggestion = null;
+        _isTypoCorrected = false;
+        _showSuggestions = false;
+      });
+      return;
+    }
+
+    // Update typing text immediately (for clear/search icons) without heavy work
+    if (_typingQuery != val || !_showSuggestions) {
+      setState(() {
+        _typingQuery = val;
+        _showSuggestions = true;
       });
     }
+
+    _suggestionDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      final nextSuggestions = _searchIndex.getSuggestions(trimmed, limit: 8);
+      final nextCategories =
+          _searchIndex.getCategorySuggestions(trimmed, limit: 2);
+      setState(() {
+        _suggestions = nextSuggestions;
+        _categorySuggestions = nextCategories;
+      });
+    });
+  }
+
+  /// Runs the full search (cards + photos + typo correction) ONLY on submit.
+  void _submitSearch(String rawQuery, {String? prioritizeKey}) {
+    final trimmed = rawQuery.trim();
+    _suggestionDebounce?.cancel();
+    _searchFocusNode.unfocus();
+
+    if (trimmed.isEmpty) {
+      _clearSearch();
+      return;
+    }
+
+    if (_searchController.text != trimmed) {
+      _searchController.value = TextEditingValue(
+        text: trimmed,
+        selection: TextSelection.collapsed(offset: trimmed.length),
+      );
+    }
+
+    final res = _searchIndex.search(
+      trimmed,
+      allowTypoCorrection: true,
+      prioritizeKey: prioritizeKey,
+    );
+
+    setState(() {
+      _typingQuery = trimmed;
+      _submittedQuery = trimmed;
+      _showSuggestions = false;
+      _searchResults = res.items;
+      _typoSuggestion = res.typoSuggestion;
+      _isTypoCorrected = res.isTypoCorrected;
+    });
+
+    if (trimmed.length >= 2 && _totalDbCount > _items.length) {
+      _searchFirebaseDb(trimmed);
+    }
+  }
+
+  void _selectSuggestion(IndexedInventoryItem entry) {
+    final queryText = entry.displayTitle;
+    _submitSearch(queryText, prioritizeKey: entry.key);
+  }
+
+  void _fillSearchQuery(IndexedInventoryItem entry) {
+    final text = entry.displayTitle;
+    _searchController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _onSearchChanged(text);
+    _searchFocusNode.requestFocus();
+  }
+
+  void _clearSearch() {
+    _suggestionDebounce?.cancel();
+    _searchController.clear();
+    _searchFocusNode.unfocus();
+    setState(() {
+      _typingQuery = "";
+      _submittedQuery = "";
+      _suggestions = const [];
+      _categorySuggestions = const [];
+      _searchResults = const [];
+      _typoSuggestion = null;
+      _isTypoCorrected = false;
+      _showSuggestions = false;
+    });
   }
 
   Future<void> _searchFirebaseDb(String query) async {
@@ -281,6 +455,7 @@ class _DashScreenState extends State<DashScreen> {
       if (mounted) {
         setState(() {
           _isSearchingDb = false;
+          _rebuildSearchIndex();
         });
       }
     }
@@ -314,6 +489,7 @@ class _DashScreenState extends State<DashScreen> {
         setState(() {
           _items = list;
           _isLoading = false;
+          _rebuildSearchIndex();
         });
         SuggestionsHelper.instance.collectFromItems(list);
         _calculateTodayUserCount();
@@ -355,14 +531,14 @@ class _DashScreenState extends State<DashScreen> {
         }
       }
 
-      // 1. Direct fast full fetch (all items in 1 request, ~2MB text JSON)
+      // 1. Direct fast full fetch (all items in 1 request)
       bool fullFetchDone = false;
       try {
         final uriFull = Uri.https(
           'queuefix-d8ec5-default-rtdb.firebaseio.com',
           '/vijaya_holding/items.json',
         );
-        final respFull = await http.get(uriFull).timeout(const Duration(seconds: 12));
+        final respFull = await http.get(uriFull).timeout(const Duration(seconds: 30));
         if (respFull.statusCode == 200) {
           final decoded = jsonDecode(respFull.body);
           if (decoded is Map && decoded.isNotEmpty) {
@@ -374,75 +550,85 @@ class _DashScreenState extends State<DashScreen> {
         print("Direct full fetch notice: $e");
       }
 
-      // 2. Fallback chunked fetch if direct fetch failed (e.g. slow connection)
+      // 2. Fallback chunked fetch (400 items/chunk, 30s timeout, auto-retry on network blip)
       if (!fullFetchDone) {
+        const int chunkSize = 400;
         String? currentEndKey;
         bool hasMore = true;
         int chunk = 0;
 
-        while (hasMore && chunk < 60) {
+        while (hasMore && chunk < 40) {
           chunk++;
-          try {
-            final queryParams = <String, String>{
-              'orderBy': '"\$key"',
-              'limitToLast': currentEndKey == null ? '80' : '81',
-              if (currentEndKey != null) 'endAt': '"$currentEndKey"',
-            };
-            final uri = Uri.https(
-              'queuefix-d8ec5-default-rtdb.firebaseio.com',
-              '/vijaya_holding/items.json',
-              queryParams,
-            );
+          bool chunkLoaded = false;
 
-            final resp = await http.get(uri).timeout(const Duration(seconds: 15));
-            if (resp.statusCode == 200) {
-              final decoded = jsonDecode(resp.body);
-              if (decoded is Map && decoded.isNotEmpty) {
-                final sortedKeys = decoded.keys.map((e) => e.toString()).toList()..sort();
-                int newAdded = 0;
+          for (int attempt = 1; attempt <= 2 && !chunkLoaded; attempt++) {
+            try {
+              final queryParams = <String, String>{
+                'orderBy': '"\$key"',
+                'limitToLast':
+                    currentEndKey == null ? '$chunkSize' : '${chunkSize + 1}',
+                if (currentEndKey != null) 'endAt': '"$currentEndKey"',
+              };
+              final uri = Uri.https(
+                'queuefix-d8ec5-default-rtdb.firebaseio.com',
+                '/vijaya_holding/items.json',
+                queryParams,
+              );
 
-                for (final k in sortedKeys) {
-                  final v = decoded[k];
-                  if (v is Map && !collectedKeys.contains(k)) {
-                    collectedKeys.add(k);
-                    final item = Map<String, dynamic>.from(v);
-                    item['_key'] = k;
-                    item['photo_url'] = (item['photo_url'] ?? '').toString();
-                    fbList.add(item);
-                    newAdded++;
+              final resp = await http.get(uri).timeout(const Duration(seconds: 30));
+              if (resp.statusCode == 200) {
+                chunkLoaded = true;
+                final decoded = jsonDecode(resp.body);
+                if (decoded is Map && decoded.isNotEmpty) {
+                  final sortedKeys = decoded.keys.map((e) => e.toString()).toList()..sort();
+                  int newAdded = 0;
+
+                  for (final k in sortedKeys) {
+                    final v = decoded[k];
+                    if (v is Map && !collectedKeys.contains(k)) {
+                      collectedKeys.add(k);
+                      final item = Map<String, dynamic>.from(v);
+                      item['_key'] = k;
+                      item['photo_url'] = (item['photo_url'] ?? '').toString();
+                      fbList.add(item);
+                      newAdded++;
+                    }
                   }
-                }
 
-                currentEndKey = sortedKeys.first;
+                  currentEndKey = sortedKeys.first;
 
-                // Immediately display items on screen after the very first batch (~2s)!
-                if (chunk == 1 && mounted && fbList.isNotEmpty) {
-                  setState(() {
-                    _items = List.from(fbList);
-                    _isLoading = false;
-                  });
-                  ItemsStorageHelper.instance.setItems(_items);
-                  SuggestionsHelper.instance.collectFromItems(_items);
-                  _calculateTodayUserCount();
-                } else if (mounted && fbList.length % 160 == 0) {
-                  setState(() {
-                    _items = List.from(fbList);
-                  });
-                  _calculateTodayUserCount();
-                }
+                  // Progressively update UI & cache after each 400-item chunk
+                  if (mounted && fbList.isNotEmpty) {
+                    setState(() {
+                      _items = List.from(fbList);
+                      _isLoading = false;
+                      _rebuildSearchIndex();
+                    });
+                    if (chunk == 1) {
+                      ItemsStorageHelper.instance.setItems(_items);
+                      SuggestionsHelper.instance.collectFromItems(_items);
+                    }
+                    _calculateTodayUserCount();
+                  }
 
-                if (sortedKeys.length < 80 || newAdded == 0) {
+                  if (sortedKeys.length < chunkSize || newAdded == 0) {
+                    hasMore = false;
+                  }
+                } else {
                   hasMore = false;
                 }
               } else {
+                chunkLoaded = true;
                 hasMore = false;
               }
-            } else {
-              hasMore = false;
+            } catch (e) {
+              print("HTTP REST backwards chunk $chunk (attempt $attempt) notice: $e");
+              if (attempt == 2) {
+                hasMore = false;
+              } else {
+                await Future.delayed(const Duration(milliseconds: 600));
+              }
             }
-          } catch (e) {
-            print("HTTP REST backwards chunk $chunk notice: $e");
-            hasMore = false;
           }
         }
       }
@@ -497,6 +683,7 @@ class _DashScreenState extends State<DashScreen> {
             _firebaseStatusMessage = null;
             _isLoading = false;
             _hasMore = _items.length < (_totalDbCount > 0 ? _totalDbCount : 100);
+            _rebuildSearchIndex();
           });
           // Persist back to storage safely via ItemsStorageHelper
           ItemsStorageHelper.instance.setItems(merged);
@@ -533,7 +720,7 @@ class _DashScreenState extends State<DashScreen> {
     }
   }
 
-  /// Loads older batches of 50 items on scroll or user request via HTTP REST
+  /// Loads older batches of 400 items on scroll or user request via HTTP REST
   Future<void> _loadMoreItems() async {
     if (_isLoadingMore || !_hasMore || _oldestKey == null) return;
 
@@ -548,11 +735,11 @@ class _DashScreenState extends State<DashScreen> {
         {
           'orderBy': '"\$key"',
           'endAt': '"$_oldestKey"',
-          'limitToLast': '50',
+          'limitToLast': '400',
         },
       );
 
-      final resp = await http.get(uri).timeout(const Duration(seconds: 7));
+      final resp = await http.get(uri).timeout(const Duration(seconds: 30));
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         if (data is Map && data.isNotEmpty) {
@@ -590,6 +777,7 @@ class _DashScreenState extends State<DashScreen> {
                 return nB.compareTo(nA);
               });
               ItemsStorageHelper.instance.setItems(_items);
+              _rebuildSearchIndex();
             } else {
               _hasMore = false;
             }
@@ -644,6 +832,7 @@ class _DashScreenState extends State<DashScreen> {
       setState(() {
         _items.removeWhere(
             (e) => (e['_key'] == itemKey || e['timestamp'].toString() == itemKey));
+        _rebuildSearchIndex();
       });
       await ItemsStorageHelper.instance.setItems(_items);
 
@@ -731,6 +920,412 @@ class _DashScreenState extends State<DashScreen> {
     }
   }
 
+  Future<void> _showAdjustStockDialog(Map data, String itemKey) async {
+    final name = (data['item_name'] ?? data['name'] ?? 'Item').toString().trim();
+    final sku = (data['sku'] ?? data['item_code'] ?? '').toString().trim();
+    final currentQty = int.tryParse((data['quantity'] ?? data['itemQuantity'] ?? '0').toString()) ?? 0;
+    final category = (data['category'] ?? '').toString().trim();
+    final model = (data['model'] ?? '').toString().trim();
+    final itemLocation = (data['location'] ?? '').toString().trim();
+    final bool isPending = AdminApprovalHelper.isPending(data);
+
+    bool isStockIn = true; // true = Add (In), false = Take (Out)
+    bool needAdminApproval = false;
+    final qtyController = TextEditingController();
+    final reasonController = TextEditingController();
+    final locationController = TextEditingController(text: itemLocation);
+    final adminApprovalCommentController = TextEditingController();
+    final currentUserName = StockLogHelper.getCurrentUserName();
+
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) {
+          final enteredQty = int.tryParse(qtyController.text.trim()) ?? 0;
+          final previewNewQty = isStockIn ? (currentQty + enteredQty) : (currentQty - enteredQty);
+          final bool isNegative = !isStockIn && previewNewQty < 0;
+
+          return Container(
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            padding: EdgeInsets.only(
+              top: 16,
+              left: 20,
+              right: 20,
+              bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 16),
+                      decoration: BoxDecoration(
+                        color: Colors.grey[300],
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  if (isPending)
+                    AdminApprovalPendingBanner.fromItem(
+                      data,
+                      margin: const EdgeInsets.only(bottom: 14),
+                    ),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: (isStockIn ? Colors.green : Colors.orange).shade50,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          isStockIn ? Icons.add_business_rounded : Icons.outbox_rounded,
+                          color: isStockIn ? Colors.green.shade800 : Colors.orange.shade800,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              "Adjust Stock Quantity",
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
+                            ),
+                            Text(
+                              name.isNotEmpty ? name : sku,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.grey),
+                        onPressed: () => Navigator.pop(context, false),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Mode Switcher: (+) Stock In vs (-) Stock Out
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setModalState(() => isStockIn = true),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: isStockIn ? Colors.green.shade700 : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.add_circle_outline,
+                                      size: 18,
+                                      color: isStockIn ? Colors.white : Colors.grey.shade700),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    "Add Stock (+ IN)",
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: isStockIn ? Colors.white : Colors.grey.shade700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setModalState(() => isStockIn = false),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: !isStockIn ? Colors.red.shade700 : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.remove_circle_outline,
+                                      size: 18,
+                                      color: !isStockIn ? Colors.white : Colors.grey.shade700),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    "Take Stock (- OUT)",
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: !isStockIn ? Colors.white : Colors.grey.shade700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Stock Summary preview box
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isNegative ? Colors.red.shade50 : Colors.blue.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isNegative ? Colors.red.shade300 : Colors.blue.shade200,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text("Current Stock", style: TextStyle(fontSize: 11, color: Colors.black54)),
+                            Text("$currentQty", style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                        Icon(
+                          Icons.arrow_forward_rounded,
+                          color: Colors.grey.shade600,
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            const Text("New Stock", style: TextStyle(fontSize: 11, color: Colors.black54)),
+                            Text(
+                              "$previewNewQty",
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: isNegative
+                                    ? Colors.red.shade700
+                                    : (isStockIn ? Colors.green.shade800 : Colors.orange.shade900),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  if (isNegative) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      "⚠️ Cannot deduct more than available stock ($currentQty)!",
+                      style: TextStyle(color: Colors.red.shade800, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+
+                  const SizedBox(height: 16),
+
+                  // Need Admin Approval checkbox + popping comment (before text fields)
+                  if (!isPending) ...[
+                    AdminApprovalCheckboxSection(
+                      value: needAdminApproval,
+                      onChanged: (val) => setModalState(() => needAdminApproval = val),
+                      commentController: adminApprovalCommentController,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // Quantity input
+                  TextField(
+                    controller: qtyController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    autofocus: true,
+                    onChanged: (_) => setModalState(() {}),
+                    decoration: InputDecoration(
+                      labelText: isStockIn ? "Quantity to Add (+)" : "Quantity to Take (-)",
+                      hintText: "Enter number of units",
+                      prefixIcon: Icon(isStockIn ? Icons.add : Icons.remove, color: isStockIn ? Colors.green : Colors.red),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Reason input
+                  TextField(
+                    controller: reasonController,
+                    decoration: InputDecoration(
+                      labelText: "Reason / Purpose (හේතුව)",
+                      hintText: isStockIn ? "e.g. Received shipment, Returned" : "e.g. Issued to job, Customer sale",
+                      prefixIcon: const Icon(Icons.note_alt_outlined, color: Colors.black54),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Location input
+                  TextField(
+                    controller: locationController,
+                    decoration: InputDecoration(
+                      labelText: "Location (ස්ථානය)",
+                      hintText: isStockIn ? "e.g. Main Store, Rack A1" : "e.g. Workshop, Branch, Counter",
+                      prefixIcon: const Icon(Icons.location_on_outlined, color: Colors.black54),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  // User tag
+                  Row(
+                    children: [
+                      Icon(Icons.person_outline, size: 16, color: Colors.grey.shade600),
+                      const SizedBox(width: 4),
+                      Text(
+                        "Logged by: $currentUserName",
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontStyle: FontStyle.italic),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Confirm button
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: isStockIn ? Colors.green.shade700 : Colors.red.shade700,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: (enteredQty <= 0 || isNegative)
+                          ? null
+                          : () => Navigator.pop(context, true),
+                      child: Text(
+                        isStockIn
+                            ? "Confirm Stock In (+ $enteredQty)"
+                            : "Confirm Stock Out (- $enteredQty)",
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (confirmed == true) {
+      final enteredQty = int.tryParse(qtyController.text.trim()) ?? 0;
+      if (enteredQty <= 0) return;
+
+      final reason = reasonController.text.trim().isNotEmpty
+          ? reasonController.text.trim()
+          : (isStockIn ? 'Stock Added via Quick Adjust' : 'Stock Taken via Quick Adjust');
+      final finalLocation = locationController.text.trim();
+      final finalApprovalComment = adminApprovalCommentController.text.trim();
+
+      // Apply atomically via Firebase RTDB transaction so concurrent edits never collide
+      final txRes = await StockLogHelper.applyStockMovement(
+        itemKey: itemKey,
+        itemName: name,
+        sku: sku,
+        qty: enteredQty,
+        isStockIn: isStockIn,
+        category: category,
+        model: model,
+        reason: reason,
+        location: finalLocation,
+        customUser: currentUserName,
+        needAdminApproval: needAdminApproval,
+        adminApprovalComment: finalApprovalComment,
+      );
+
+      if (txRes.success && finalLocation.isNotEmpty) {
+        SuggestionsHelper.instance.saveNewItemWords(location: finalLocation);
+      }
+
+      if (!txRes.success) {
+        if (mounted) {
+          _showFeedbackSnackBar(
+            txRes.errorMessage ?? "Could not update stock. Please try again.",
+          );
+        }
+        return;
+      }
+
+      // Sync updated authoritative quantity back into local list & cache
+      final updatedItem = Map<String, dynamic>.from(data);
+      updatedItem['quantity'] = txRes.newQty.toString();
+      updatedItem['itemQuantity'] = txRes.newQty;
+      updatedItem['updated_at'] = DateTime.now().millisecondsSinceEpoch;
+      updatedItem['updated_by'] = currentUserName;
+      if (needAdminApproval) {
+        updatedItem.addAll(
+          AdminApprovalHelper.buildFlagPayload(
+            comment: finalApprovalComment,
+            requestedBy: currentUserName,
+          ),
+        );
+      }
+
+      final idx = _items.indexWhere(
+          (e) => (e['_key'] == itemKey || e['timestamp'].toString() == itemKey));
+      if (idx != -1 && mounted) {
+        setState(() {
+          _items[idx] = updatedItem;
+          _rebuildSearchIndex();
+        });
+        await ItemsStorageHelper.instance.setItems(_items);
+      }
+
+      if (mounted) {
+        _showFeedbackSnackBar(
+          isStockIn
+              ? "Stock increased: ${txRes.previousQty} ➔ ${txRes.newQty} (+ $enteredQty)"
+              : "Stock decreased: ${txRes.previousQty} ➔ ${txRes.newQty} (- $enteredQty)",
+        );
+      }
+    }
+  }
+
   Future<void> _printBarcode(Map data, String itemKey) async {
     await BarcodePrinterHelper.showBarcodePrintDialog(
       context: context,
@@ -757,6 +1352,7 @@ class _DashScreenState extends State<DashScreen> {
         final technicianPrice = (data['technician_price'] ?? '').toString();
         final category = (data['category'] ?? '').toString();
         final model = (data['model'] ?? '').toString();
+        final ccCode = (data['cc_code'] ?? data['ccCode'] ?? '').toString();
         final subCategory = (data['sub_category'] ?? '').toString();
         final options = (data['options'] ??
                 data['item_options'] ??
@@ -769,6 +1365,7 @@ class _DashScreenState extends State<DashScreen> {
         final minStock = (data['min'] ?? '').toString();
         final reorder = (data['reorder'] ?? '').toString();
         final description = (data['description'] ?? '').toString();
+        final bool isPending = AdminApprovalHelper.isPending(data);
 
         return DraggableScrollableSheet(
           expand: false,
@@ -792,6 +1389,11 @@ class _DashScreenState extends State<DashScreen> {
                     ),
                   ),
                 ),
+                if (isPending)
+                  AdminApprovalPendingBanner.fromItem(
+                    data,
+                    margin: const EdgeInsets.only(bottom: 16),
+                  ),
                 if (photoUrl.isNotEmpty)
                   Center(
                     child: _buildItemImage(
@@ -815,6 +1417,7 @@ class _DashScreenState extends State<DashScreen> {
                 if (priorityPrice.isNotEmpty) _detailRow("Priority Price", priorityPrice),
                 if (technicianPrice.isNotEmpty) _detailRow("Technician Price", technicianPrice),
                 _detailRow("Model", model),
+                if (ccCode.isNotEmpty) _detailRow("CC Code", ccCode),
                 _detailRow("Category", category),
                 if (subCategory.isNotEmpty) _detailRow("Sub Category", subCategory),
                 if (options.isNotEmpty) _detailRow("Item Options", options),
@@ -830,6 +1433,19 @@ class _DashScreenState extends State<DashScreen> {
                   spacing: 10,
                   runSpacing: 10,
                   children: [
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green.shade700,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.swap_vert_rounded, size: 18),
+                      label: const Text("Adjust Stock"),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _showAdjustStockDialog(data, itemKey);
+                      },
+                    ),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.blueAccent,
@@ -884,6 +1500,118 @@ class _DashScreenState extends State<DashScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 16),
+                const Divider(),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(Icons.history_rounded, size: 20, color: Colors.blueGrey.shade800),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        "Stock Movement History (ගනුදෙනු ඉතිහාසය)",
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                        softWrap: true,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                FutureBuilder<List<Map<String, dynamic>>>(
+                  future: StockLogHelper.getItemStockHistory(itemKey),
+                  builder: (context, snap) {
+                    if (snap.connectionState == ConnectionState.waiting) {
+                      return const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                        ),
+                      );
+                    }
+                    final logs = snap.data ?? [];
+                    if (logs.isEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          "No stock history recorded yet for this item.",
+                          style: TextStyle(fontSize: 12, color: Colors.grey.shade500, fontStyle: FontStyle.italic),
+                        ),
+                      );
+                    }
+                    return ListView.separated(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: logs.length > 8 ? 8 : logs.length,
+                      separatorBuilder: (_, __) => const Divider(height: 8),
+                      itemBuilder: (context, i) {
+                        final log = logs[i];
+                        final isAdd = log['type'] == 'STOCK_IN' || log['action'] == 'STOCK_ADDED';
+                        final qty = log['qty_changed'] ?? log['quantity'] ?? 0;
+                        final user = (log['user_name'] ?? log['user'] ?? 'Staff').toString().trim();
+                        final ts = log['created_at'] ?? log['timestamp'];
+                        String dateStr = '';
+                        if (ts is num && ts > 0) {
+                          final dt = DateTime.fromMillisecondsSinceEpoch(ts.toInt());
+                          dateStr = "${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}";
+                        }
+
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      user.isNotEmpty ? user : 'Staff',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14,
+                                        color: Colors.black87,
+                                      ),
+                                    ),
+                                    if (dateStr.isNotEmpty)
+                                      Text(
+                                        dateStr,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.grey.shade500,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: isAdd ? Colors.green.shade50 : Colors.red.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: isAdd ? Colors.green.shade300 : Colors.red.shade300,
+                                    width: 1.0,
+                                  ),
+                                ),
+                                child: Text(
+                                  isAdd ? "+$qty" : "-$qty",
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                    color: isAdd ? Colors.green.shade800 : Colors.red.shade800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
                 const SizedBox(height: 20),
               ],
             ),
@@ -924,88 +1652,6 @@ class _DashScreenState extends State<DashScreen> {
         ],
       ),
     );
-  }
-
-  int _levenshteinDistance(String a, String b) {
-    if (a == b) return 0;
-    if (a.isEmpty) return b.length;
-    if (b.isEmpty) return a.length;
-
-    List<int> prev = List<int>.generate(b.length + 1, (i) => i);
-    List<int> curr = List<int>.filled(b.length + 1, 0);
-
-    for (int i = 0; i < a.length; i++) {
-      curr[0] = i + 1;
-      for (int j = 0; j < b.length; j++) {
-        final cost = (a.codeUnitAt(i) == b.codeUnitAt(j)) ? 0 : 1;
-        final val1 = curr[j] + 1;
-        final val2 = prev[j + 1] + 1;
-        final val3 = prev[j] + cost;
-        curr[j + 1] = val1 < val2 ? (val1 < val3 ? val1 : val3) : (val2 < val3 ? val2 : val3);
-      }
-      for (int j = 0; j <= b.length; j++) {
-        prev[j] = curr[j];
-      }
-    }
-    return curr[b.length];
-  }
-
-  bool _itemsMatchQueryWord(String word) {
-    final w = word.toLowerCase().trim();
-    if (w.isEmpty) return false;
-    for (final it in _items) {
-      final name = (it['item_name'] ?? it['itemName'] ?? '').toString().toLowerCase();
-      final sku = (it['sku'] ?? it['item_code'] ?? '').toString().toLowerCase();
-      final model = (it['model'] ?? '').toString().toLowerCase();
-      final category = (it['category'] ?? '').toString().toLowerCase();
-      if (name.contains(w) || sku.contains(w) || model.contains(w) || category.contains(w)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  String? _findTypoCorrection(String rawQuery) {
-    final q = rawQuery.trim().toLowerCase();
-    if (q.length < 3) return null;
-
-    // 1. Direct visual / keyboard substitution (e.g. 'l' <-> 'i', '0' <-> 'o')
-    final substitutions = <String>[];
-    if (q.contains('l')) substitutions.add(q.replaceAll('l', 'i'));
-    if (q.contains('i')) substitutions.add(q.replaceAll('i', 'l'));
-    if (q.contains('0')) substitutions.add(q.replaceAll('0', 'o'));
-    if (q.contains('o')) substitutions.add(q.replaceAll('o', '0'));
-
-    for (final sub in substitutions) {
-      if (_itemsMatchQueryWord(sub)) {
-        return sub;
-      }
-    }
-
-    // 2. Levenshtein edit distance <= 1 for candidates from item text
-    final candidateWords = <String>{};
-    for (final it in _items) {
-      final name = (it['item_name'] ?? it['itemName'] ?? '').toString().toLowerCase();
-      for (final w in name.split(RegExp(r'[^a-z0-9]+'))) {
-        if (w.length >= 3 && (w.length - q.length).abs() <= 1) {
-          candidateWords.add(w);
-        }
-      }
-    }
-
-    String? bestCandidate;
-    int minDistance = 999;
-    for (final cw in candidateWords) {
-      final dist = _levenshteinDistance(q, cw);
-      if (dist <= 1 && dist < minDistance) {
-        if (_itemsMatchQueryWord(cw)) {
-          minDistance = dist;
-          bestCandidate = cw;
-        }
-      }
-    }
-
-    return bestCandidate;
   }
 
   Widget _buildTodayCountBanner() {
@@ -1146,64 +1792,14 @@ class _DashScreenState extends State<DashScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Do not show items when dash opens; only show suggestions and matched items when user searches!
-    List<Map<String, dynamic>> displayed = const [];
-    String? typoSuggestion;
-    bool isTypoCorrected = false;
-
-    if (_searchQuery.isNotEmpty) {
-      final searchWords = _searchQuery
-          .toLowerCase()
-          .replaceAll(RegExp(r'[^a-z0-9]'), ' ')
-          .split(RegExp(r'\s+'))
-          .where((w) => w.isNotEmpty)
-          .toList();
-
-      List<Map<String, dynamic>> filterItems(List<String> words) {
-        if (words.isEmpty) return [];
-        return _items.where((data) {
-          final name = (data['item_name'] ?? data['itemName'] ?? '').toString();
-          final sku = (data['sku'] ?? data['item_code'] ?? '').toString();
-          final qty = (data['quantity'] ?? data['itemQuantity'] ?? '').toString();
-          final price = (data['price'] ?? data['itemRetailPrice'] ?? data['item_price'] ?? '').toString();
-          final workIn = (data['work_in_price'] ?? '').toString();
-          final priority = (data['priority_price'] ?? '').toString();
-          final tech = (data['technician_price'] ?? '').toString();
-          final category = (data['category'] ?? '').toString();
-          final model = (data['model'] ?? '').toString();
-          final options = (data['options'] ?? data['item_options'] ?? data['option_1'] ?? '').toString();
-          final opt2 = (data['option_2'] ?? '').toString();
-          final loc = (data['location'] ?? '').toString();
-          final desc = (data['description'] ?? '').toString();
-
-          final rawText = '$name $sku $qty $price $workIn $priority $tech $category $model $options $opt2 $loc $desc';
-          final cleanText = rawText.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ' ');
-
-          return words.every((word) => cleanText.contains(word));
-        }).toList();
-      }
-
-      displayed = filterItems(searchWords);
-
-      // If exact query returns 0 matches, check for typo / spelling correction (e.g. 'ploneer' -> 'pioneer')
-      if (displayed.isEmpty && searchWords.isNotEmpty) {
-        final suggestion = _findTypoCorrection(_searchQuery);
-        if (suggestion != null) {
-          final correctedWords = suggestion
-              .toLowerCase()
-              .replaceAll(RegExp(r'[^a-z0-9]'), ' ')
-              .split(RegExp(r'\s+'))
-              .where((w) => w.isNotEmpty)
-              .toList();
-          final typoResults = filterItems(correctedWords);
-          if (typoResults.isNotEmpty) {
-            displayed = typoResults;
-            typoSuggestion = suggestion;
-            isTypoCorrected = true;
-          }
-        }
-      }
-    }
+    // Full results are ONLY computed on submit (Enter / Search / Suggestion tap)
+    // so typing stays 60fps smooth on mobile.
+    final List<Map<String, dynamic>> displayed =
+        _submittedQuery.isNotEmpty ? _searchResults : const [];
+    final String? typoSuggestion = _typoSuggestion;
+    final bool isTypoCorrected = _isTypoCorrected;
+    final bool showingSuggestions =
+        _showSuggestions && _typingQuery.trim().isNotEmpty;
 
     return Scaffold(
       backgroundColor: ColorsRes.backgroundColor,
@@ -1226,6 +1822,14 @@ class _DashScreenState extends State<DashScreen> {
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.swap_vert_circle_outlined, size: 26),
+            tooltip: "Stock In / Out",
+            onPressed: () async {
+              await Navigator.pushNamed(context, StockInOutScreen.routeName);
+              await _loadItems();
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: "Manual Refresh",
             onPressed: () => _manualRefreshFromFirebase(showToast: true),
@@ -1244,313 +1848,335 @@ class _DashScreenState extends State<DashScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: ColorsRes.secondaryButton,
-        foregroundColor: Colors.black,
-        icon: const Icon(Icons.add),
-        label: const Text(
-          "Add Item",
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        onPressed: () async {
-          final result = await Navigator.pushNamed(context, AddNewItemScreen.routeName);
-          await _loadItems();
-          _calculateTodayUserCount();
-          if (result != null && mounted) {
-            _showFeedbackSnackBar(result is String ? result : "Item saved successfully!");
-          }
-        },
-      ),
+      floatingActionButton: showingSuggestions
+          ? null
+          : FloatingActionButton.extended(
+              backgroundColor: ColorsRes.secondaryButton,
+              foregroundColor: Colors.black,
+              icon: const Icon(Icons.add),
+              label: const Text(
+                "Add Item",
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              onPressed: () async {
+                final result =
+                    await Navigator.pushNamed(context, AddNewItemScreen.routeName);
+                await _loadItems();
+                _calculateTodayUserCount();
+                if (result != null && mounted) {
+                  _showFeedbackSnackBar(
+                      result is String ? result : "Item saved successfully!");
+                }
+              },
+            ),
       body: Column(
         children: [
-          _buildTodayCountBanner(),
-          if (_firebaseStatusMessage != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              color: Colors.amber[100],
-              child: Row(
-                children: [
-                  const Icon(Icons.info_outline, size: 18, color: Colors.brown),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _firebaseStatusMessage!,
-                      style: const TextStyle(fontSize: 12, color: Colors.brown),
+          // Fixed slot 0: header banner (never shifts the Search Bar's Element identity!)
+          Visibility(
+            key: const ValueKey('dash_header_visibility'),
+            visible: !showingSuggestions,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildTodayCountBanner(),
+                if (_firebaseStatusMessage != null)
+                  Container(
+                    width: double.infinity,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    color: Colors.amber[100],
+                    child: Row(
+                      children: [
+                        const Icon(Icons.info_outline,
+                            size: 18, color: Colors.brown),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _firebaseStatusMessage!,
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.brown),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
-          // Search box with live suggestions
+          ),
+          // Fixed slot 1: Keyed Google-style Search Bar (preserves FocusNode & keyboard!)
           Container(
+            key: const ValueKey('dash_search_bar_container'),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             color: Colors.white,
-            child: TextField(
-              controller: _searchController,
-              onChanged: _onSearchChanged,
-              decoration: InputDecoration(
-                hintText: "Search by Name, SKU, Price, Options, Model...",
-                hintStyle: const TextStyle(color: Colors.grey, fontSize: 14),
-                prefixIcon: const Icon(Icons.search, color: Colors.grey),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 20),
-                        onPressed: () {
-                          _searchController.clear();
-                          _onSearchChanged("");
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: Colors.grey[100],
-                contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              decoration: BoxDecoration(
+                color: _isSearchFocused ? Colors.white : Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(
+                  color: _isSearchFocused
+                      ? Colors.blue.shade700
+                      : Colors.grey.shade300,
+                  width: _isSearchFocused ? 2.0 : 1.0,
+                ),
+                boxShadow: _isSearchFocused
+                    ? [
+                        BoxShadow(
+                          color: Colors.blue.withValues(alpha: 0.16),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ]
+                    : const [],
+              ),
+              child: TextField(
+                key: const ValueKey('dash_search_textfield'),
+                controller: _searchController,
+                focusNode: _searchFocusNode,
+                showCursor: true,
+                cursorColor: Colors.blue.shade700,
+                cursorWidth: 2.2,
+                textInputAction: TextInputAction.search,
+                onChanged: _onSearchChanged,
+                onSubmitted: _submitSearch,
+                decoration: InputDecoration(
+                  hintText: "Search Item Name, Category, Model No, SKU...",
+                  hintStyle: TextStyle(
+                    color: _isSearchFocused
+                        ? Colors.grey.shade500
+                        : Colors.grey.shade600,
+                    fontSize: 13.5,
+                  ),
+                  prefixIcon: IconButton(
+                    icon: Icon(
+                      showingSuggestions
+                          ? Icons.arrow_back_rounded
+                          : Icons.search_rounded,
+                      color: _isSearchFocused
+                          ? Colors.blue.shade700
+                          : Colors.grey[700],
+                    ),
+                    tooltip: showingSuggestions ? "Close suggestions" : "Search",
+                    onPressed: () {
+                      if (showingSuggestions) {
+                        _searchFocusNode.unfocus();
+                        setState(() => _showSuggestions = false);
+                      } else if (_typingQuery.trim().isNotEmpty) {
+                        _submitSearch(_typingQuery);
+                      } else {
+                        _searchFocusNode.requestFocus();
+                      }
+                    },
+                  ),
+                  prefixIconConstraints: const BoxConstraints(minWidth: 44),
+                  suffixIcon: (_typingQuery.isNotEmpty ||
+                          _submittedQuery.isNotEmpty)
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.clear, size: 20),
+                              tooltip: "Clear",
+                              onPressed: _clearSearch,
+                            ),
+                            if (_typingQuery.trim().isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Material(
+                                  color: Colors.blue.shade700,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(20),
+                                    onTap: () => _submitSearch(_typingQuery),
+                                    child: const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 7),
+                                      child: Icon(
+                                        Icons.search_rounded,
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        )
+                      : null,
+                  filled: false,
+                  contentPadding:
+                      const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
                 ),
               ),
             ),
           ),
+          const Divider(height: 1),
 
-          // Suggested Matched Items Section (shown when typing on search bar)
-          if (_searchQuery.isNotEmpty)
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.tips_and_updates_outlined, size: 15, color: Colors.amber.shade800),
-                      const SizedBox(width: 6),
-                      const Text(
-                        "Suggested Matched Items",
+          if (showingSuggestions)
+            Expanded(
+              child: GoogleStyleSuggestionsList(
+                query: _typingQuery,
+                suggestions: _suggestions,
+                categorySuggestions: _categorySuggestions,
+                showStockQty: false,
+                onSuggestionTap: _selectSuggestion,
+                onFillQueryTap: _fillSearchQuery,
+                onCategoryTap: (cat) => _submitSearch(cat),
+                onSubmitQuery: () => _submitSearch(_typingQuery),
+              ),
+            )
+          else ...[
+            // Results banner if search is submitted
+            if (_submittedQuery.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                color: isTypoCorrected ? Colors.amber.shade50 : Colors.blue.shade50,
+                child: Row(
+                  children: [
+                    if (_isSearchingDb) ...[
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 8),
+                    ] else ...[
+                      Icon(
+                        isTypoCorrected ? Icons.spellcheck : Icons.search,
+                        size: 16,
+                        color: isTypoCorrected
+                            ? Colors.amber.shade900
+                            : Colors.blue.shade700,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: RichText(
+                        text: TextSpan(
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isTypoCorrected
+                                ? Colors.brown.shade900
+                                : Colors.blue.shade800,
+                          ),
+                          children: [
+                            TextSpan(
+                              text:
+                                  "Found ${displayed.length} item${displayed.length == 1 ? '' : 's'} for ",
+                            ),
+                            TextSpan(
+                              text:
+                                  "'${isTypoCorrected ? typoSuggestion : _submittedQuery}'",
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            if (isTypoCorrected)
+                              TextSpan(
+                                text: " (corrected from '$_submittedQuery')",
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontStyle: FontStyle.italic,
+                                  color: Colors.grey.shade700,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_totalDbCount > _items.length && !_isSearchingDb) ...[
+                      const SizedBox(width: 8),
+                      InkWell(
+                        onTap: () => _searchFirebaseDb(_submittedQuery),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade100,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            "Search all in DB",
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.blue.shade900,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: _clearSearch,
+                      child: Text(
+                        "Clear",
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
-                          color: Colors.black87,
-                        ),
-                      ),
-                      if (_isSearchingDb) ...[
-                        const SizedBox(width: 8),
-                        const SizedBox(
-                          width: 12,
-                          height: 12,
-                          child: CircularProgressIndicator(strokeWidth: 1.5),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          "Searching DB...",
-                          style: TextStyle(fontSize: 11, color: Colors.grey[600]),
-                        ),
-                      ],
-                      const Spacer(),
-                      Text(
-                        "${displayed.length} found",
-                        style: TextStyle(fontSize: 11, color: Colors.grey[600]),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (displayed.isNotEmpty)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: displayed.take(12).map((item) {
-                          final name = (item['item_name'] ?? '').toString();
-                          final sku = (item['sku'] ?? item['item_code'] ?? '').toString();
-                          final title = name.isNotEmpty ? name : (sku.isNotEmpty ? sku : 'Item');
-                          final price = (item['price'] ?? item['itemRetailPrice'] ?? item['item_price'] ?? '').toString();
-                          final key = (item['_key'] ?? item['timestamp'] ?? '').toString();
-                          final photoUrl = (item['photo_url'] ?? '').toString();
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ActionChip(
-                              avatar: ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: _buildItemImage(
-                                  photoUrl,
-                                  width: 22,
-                                  height: 22,
-                                ),
-                              ),
-                              backgroundColor: Colors.blue.shade50,
-                              side: BorderSide(color: Colors.blue.shade200),
-                              label: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ConstrainedBox(
-                                    constraints: const BoxConstraints(maxWidth: 220),
-                                    child: Text(
-                                      title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.blue.shade900,
-                                      ),
-                                    ),
-                                  ),
-                                  if (price.isNotEmpty) ...[
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      "Rs.$price",
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.green.shade800,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              onPressed: () => _showItemDetails(item, key),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    )
-                  else if (!_isSearchingDb)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        "No direct matches in loaded items. Tap below to search all in DB.",
-                        style: TextStyle(fontSize: 12, color: Colors.grey[500]),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          const Divider(height: 1),
-          // Results banner if search is active
-          if (_searchQuery.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: isTypoCorrected ? Colors.amber.shade50 : Colors.blue.shade50,
-              child: Row(
-                children: [
-                  Icon(
-                    isTypoCorrected ? Icons.spellcheck : Icons.search,
-                    size: 16,
-                    color: isTypoCorrected ? Colors.amber.shade900 : Colors.blue.shade700,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: RichText(
-                      text: TextSpan(
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isTypoCorrected ? Colors.brown.shade900 : Colors.blue.shade800,
-                        ),
-                        children: [
-                          TextSpan(
-                            text: isTypoCorrected
-                                ? "Found ${displayed.length} item${displayed.length == 1 ? '' : 's'} for "
-                                : "Found ${displayed.length} item${displayed.length == 1 ? '' : 's'} for ",
-                          ),
-                          TextSpan(
-                            text: "'${isTypoCorrected ? typoSuggestion : _searchQuery}'",
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          if (isTypoCorrected)
-                            TextSpan(
-                              text: " (corrected from '$_searchQuery')",
-                              style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Colors.grey.shade700),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (_totalDbCount > _items.length && !_isSearchingDb) ...[
-                    const SizedBox(width: 8),
-                    InkWell(
-                      onTap: () => _searchFirebaseDb(_searchQuery),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.blue.shade100,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          "Search all in DB",
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.blue.shade900,
-                          ),
+                          color: Colors.blue.shade700,
+                          decoration: TextDecoration.underline,
                         ),
                       ),
                     ),
                   ],
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () {
-                      _searchController.clear();
-                      _onSearchChanged("");
-                    },
-                    child: Text(
-                      "Clear",
+                ),
+              ),
+            // Total items banner when browsing normally
+            if (_submittedQuery.isEmpty && displayed.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                color: Colors.grey.shade100,
+                child: Row(
+                  children: [
+                    Icon(Icons.inventory_2_outlined,
+                        size: 16, color: Colors.blueGrey.shade700),
+                    const SizedBox(width: 8),
+                    Text(
+                      "Showing ${displayed.length}${_totalDbCount > 0 ? ' of $_totalDbCount items in DB' : ' items'}",
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.blue.shade700,
-                        decoration: TextDecoration.underline,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.blueGrey.shade800,
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-          // Total items banner when browsing normally
-          if (_searchQuery.isEmpty && displayed.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: Colors.grey.shade100,
-              child: Row(
-                children: [
-                  Icon(Icons.inventory_2_outlined, size: 16, color: Colors.blueGrey.shade700),
-                  const SizedBox(width: 8),
-                  Text(
-                    "Showing ${displayed.length}${_totalDbCount > 0 ? ' of $_totalDbCount items in DB' : ' items'}",
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.blueGrey.shade800,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (_hasMore)
-                    GestureDetector(
-                      onTap: _isLoadingMore ? null : _loadMoreItems,
-                      child: Text(
-                        _isLoadingMore ? "Loading..." : "Load 50 More",
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: _isLoadingMore ? Colors.grey : Colors.blue.shade700,
+                    const Spacer(),
+                    if (_hasMore)
+                      GestureDetector(
+                        onTap: _isLoadingMore ? null : _loadMoreItems,
+                        child: Text(
+                          _isLoadingMore ? "Loading..." : "Load 50 More",
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: _isLoadingMore
+                                ? Colors.grey
+                                : Colors.blue.shade700,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          // Items list or Empty/Search Prompt
-          Expanded(
-            child: _isLoading && displayed.isEmpty
-                ? const Center(child: CircularProgressIndicator())
-                : displayed.isEmpty
-                    ? _buildEmptyOrSearchPrompt()
-                    : RefreshIndicator(
-                        onRefresh: () => _manualRefreshFromFirebase(showToast: false),
-                        child: ListView.builder(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.only(
-                              left: 14, right: 14, top: 14, bottom: 80),
-                          itemCount: displayed.length +
-                              (_searchQuery.isEmpty && (_hasMore || _isLoadingMore) ? 1 : 0),
+            // Items list or Empty/Search Prompt
+            Expanded(
+              child: _isLoading && displayed.isEmpty
+                  ? const Center(child: CircularProgressIndicator())
+                  : displayed.isEmpty
+                      ? _buildEmptyOrSearchPrompt()
+                      : RefreshIndicator(
+                          onRefresh: () =>
+                              _manualRefreshFromFirebase(showToast: false),
+                          child: ListView.builder(
+                            controller: _scrollController,
+                            padding: const EdgeInsets.only(
+                                left: 14, right: 14, top: 14, bottom: 80),
+                            itemCount: displayed.length +
+                                (_submittedQuery.isEmpty &&
+                                        (_hasMore || _isLoadingMore)
+                                    ? 1
+                                    : 0),
                           itemBuilder: (context, index) {
                             if (index >= displayed.length) {
                               return Padding(
@@ -1616,6 +2242,9 @@ class _DashScreenState extends State<DashScreen> {
                                 (data['technician_price'] ?? '').toString();
                             final category = (data['category'] ?? '').toString();
                             final model = (data['model'] ?? '').toString();
+                            final ccCode =
+                                (data['cc_code'] ?? data['ccCode'] ?? '')
+                                    .toString();
                             final options = (data['options'] ??
                                     data['item_options'] ??
                                     data['option_1'] ??
@@ -1623,12 +2252,22 @@ class _DashScreenState extends State<DashScreen> {
                                 .toString();
                             final location = (data['location'] ?? '').toString();
                             final uom = (data['uom'] ?? '').toString();
+                            final bool isPending =
+                                AdminApprovalHelper.isPending(data);
+                            final String pendingComment =
+                                AdminApprovalHelper.getComment(data);
 
                             return Card(
                               elevation: 2,
                               margin: const EdgeInsets.symmetric(vertical: 8),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
+                                side: isPending
+                                    ? BorderSide(
+                                        color: Colors.amber.shade700,
+                                        width: 1.4,
+                                      )
+                                    : BorderSide.none,
                               ),
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(14),
@@ -1636,7 +2275,8 @@ class _DashScreenState extends State<DashScreen> {
                                 child: Padding(
                                   padding: const EdgeInsets.all(12.0),
                                   child: Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       // Photo / Thumbnail
                                       _buildItemImage(
@@ -1649,21 +2289,36 @@ class _DashScreenState extends State<DashScreen> {
                                       // Content
                                       Expanded(
                                         child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
-                                            Text(
-                                              name.isNotEmpty
-                                                  ? name
-                                                  : (sku.isNotEmpty
-                                                      ? sku
-                                                      : "Unnamed Item"),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.bold,
-                                                color: Colors.black87,
-                                              ),
+                                            Row(
+                                              children: [
+                                                if (isPending) ...[
+                                                  AdminApprovalCardBadge(
+                                                    comment: pendingComment,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                ],
+                                                Expanded(
+                                                  child: Text(
+                                                    name.isNotEmpty
+                                                        ? name
+                                                        : (sku.isNotEmpty
+                                                            ? sku
+                                                            : "Unnamed Item"),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontSize: 16,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: Colors.black87,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                             const SizedBox(height: 6),
                                             // Chips / tags
@@ -1703,6 +2358,10 @@ class _DashScreenState extends State<DashScreen> {
                                                   _badge("Model: $model",
                                                       Colors.purple[50]!,
                                                       Colors.purple[900]!),
+                                                if (ccCode.isNotEmpty)
+                                                  _badge("CC: $ccCode",
+                                                      Colors.cyan[50]!,
+                                                      Colors.cyan[900]!),
                                                 if (category.isNotEmpty)
                                                   _badge("Cat: $category",
                                                       Colors.orange[50]!,
@@ -1760,7 +2419,9 @@ class _DashScreenState extends State<DashScreen> {
                                           borderRadius: BorderRadius.circular(12),
                                         ),
                                         onSelected: (value) {
-                                          if (value == 'edit') {
+                                          if (value == 'adjust_stock') {
+                                            _showAdjustStockDialog(data, itemKey);
+                                          } else if (value == 'edit') {
                                             _editItem(data, itemKey);
                                           } else if (value == 'clone') {
                                             _cloneItem(data);
@@ -1774,6 +2435,26 @@ class _DashScreenState extends State<DashScreen> {
                                           }
                                         },
                                         itemBuilder: (BuildContext context) => [
+                                          const PopupMenuItem<String>(
+                                            value: 'adjust_stock',
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.swap_vert_rounded,
+                                                  color: Colors.green,
+                                                  size: 20,
+                                                ),
+                                                SizedBox(width: 12),
+                                                Text(
+                                                  "Adjust Stock",
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 14,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                           const PopupMenuItem<String>(
                                             value: 'edit',
                                             child: Row(
@@ -1868,14 +2549,15 @@ class _DashScreenState extends State<DashScreen> {
                           },
                         ),
                       ),
-          ),
+            ),
+          ],
         ],
       ),
     );
   }
 
   Widget _buildEmptyOrSearchPrompt() {
-    if (_searchQuery.isEmpty) {
+    if (_submittedQuery.isEmpty) {
       return Center(
         child: SingleChildScrollView(
           child: Padding(
@@ -1908,8 +2590,8 @@ class _DashScreenState extends State<DashScreen> {
                 const SizedBox(height: 8),
                 Text(
                   _totalDbCount > 0
-                      ? "$_totalDbCount items indexed in database.\nType in the search bar above to see suggested items and search results."
-                      : "Type in the search bar above to see suggested items and search results.",
+                      ? "$_totalDbCount items indexed in database.\nType to see suggestions, then tap a suggestion or press Search."
+                      : "Type to see suggestions, then tap a suggestion or press Search.",
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.grey[600], fontSize: 13, height: 1.4),
                 ),
@@ -1938,7 +2620,7 @@ class _DashScreenState extends State<DashScreen> {
               ),
               const SizedBox(height: 16),
               Text(
-                "No items match '$_searchQuery'",
+                "No items match '$_submittedQuery'",
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 17,
@@ -1974,10 +2656,7 @@ class _DashScreenState extends State<DashScreen> {
                 ),
                 icon: const Icon(Icons.clear, size: 16),
                 label: const Text("Clear Search"),
-                onPressed: () {
-                  _searchController.clear();
-                  _onSearchChanged("");
-                },
+                onPressed: _clearSearch,
               ),
             ],
           ),

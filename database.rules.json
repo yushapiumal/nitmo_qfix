@@ -5,6 +5,9 @@
     "vijaya_holding": {
       "items": {
         ".indexOn": ["timestamp", "created_at", "item_name", "sku"]
+      },
+      "stock_logs": {
+        ".indexOn": ["item_key", "type", "created_at"]
       }
     },
     "wijaya_holding": {
