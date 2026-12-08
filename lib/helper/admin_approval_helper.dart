@@ -1,13 +1,11 @@
 import 'dart:convert';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 
 /// Shared helper and UI widgets for the Admin Approval workflow across
 /// Add/Edit Item, Stock In/Out, and Mobile Dash screens.
 class AdminApprovalHelper {
-  static const String _rtdbHost = 'queuefix-d8ec5-default-rtdb.firebaseio.com';
-
   /// Returns true if the item map currently has an active admin approval flag.
   static bool isPending(Map? item) {
     if (item == null) return false;
@@ -54,24 +52,20 @@ class AdminApprovalHelper {
     if (cleanKey.isEmpty) return false;
 
     final Map<String, dynamic> sanitized = Map<String, dynamic>.from(data);
-    final uri = Uri.https(_rtdbHost, '/vijaya_holding/items/$cleanKey.json');
+    final path = '/vijaya_holding/items/$cleanKey.json';
 
     try {
       final resp = isEdit
-          ? await http
-              .patch(
-                uri,
-                headers: {'Content-Type': 'application/json'},
-                body: jsonEncode(sanitized),
-              )
-              .timeout(const Duration(seconds: 10))
-          : await http
-              .put(
-                uri,
-                headers: {'Content-Type': 'application/json'},
-                body: jsonEncode(sanitized),
-              )
-              .timeout(const Duration(seconds: 10));
+          ? await FirebaseAuthHelper.rtdbPatch(
+              path,
+              sanitized,
+              timeout: const Duration(seconds: 10),
+            )
+          : await FirebaseAuthHelper.rtdbPut(
+              path,
+              sanitized,
+              timeout: const Duration(seconds: 10),
+            );
 
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         return true;
@@ -82,6 +76,7 @@ class AdminApprovalHelper {
 
     // Fallback to Firebase RTDB SDK
     try {
+      await FirebaseAuthHelper.ensureSignedIn();
       final ref = FirebaseDatabase.instance
           .ref('vijaya_holding/items')
           .child(cleanKey);
@@ -102,8 +97,10 @@ class AdminApprovalHelper {
     final cleanKey = itemKey.trim();
     if (cleanKey.isEmpty) return null;
     try {
-      final uri = Uri.https(_rtdbHost, '/vijaya_holding/items/$cleanKey.json');
-      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+      final resp = await FirebaseAuthHelper.rtdbGet(
+        '/vijaya_holding/items/$cleanKey.json',
+        timeout: const Duration(seconds: 8),
+      );
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map) {

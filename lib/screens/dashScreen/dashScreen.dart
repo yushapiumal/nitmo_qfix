@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:http/http.dart' as http;
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/Drawer.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/helper/items_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/suggestions_helper.dart';
 import 'package:qfix_nitmo_new/helper/firebase_storage_helper.dart';
@@ -463,10 +463,11 @@ class _DashScreenState extends State<DashScreen> {
 
   Future<void> _fetchTotalDbCount() async {
     try {
-      final uri = Uri.parse(
-        'https://queuefix-d8ec5-default-rtdb.firebaseio.com/vijaya_holding/items.json?shallow=true',
+      final resp = await FirebaseAuthHelper.rtdbGet(
+        '/vijaya_holding/items.json',
+        queryParameters: const {'shallow': 'true'},
+        timeout: const Duration(seconds: 5),
       );
-      final resp = await http.get(uri).timeout(const Duration(seconds: 5));
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map) {
@@ -534,11 +535,10 @@ class _DashScreenState extends State<DashScreen> {
       // 1. Direct fast full fetch (all items in 1 request)
       bool fullFetchDone = false;
       try {
-        final uriFull = Uri.https(
-          'queuefix-d8ec5-default-rtdb.firebaseio.com',
+        final respFull = await FirebaseAuthHelper.rtdbGet(
           '/vijaya_holding/items.json',
+          timeout: const Duration(seconds: 30),
         );
-        final respFull = await http.get(uriFull).timeout(const Duration(seconds: 30));
         if (respFull.statusCode == 200) {
           final decoded = jsonDecode(respFull.body);
           if (decoded is Map && decoded.isNotEmpty) {
@@ -569,13 +569,11 @@ class _DashScreenState extends State<DashScreen> {
                     currentEndKey == null ? '$chunkSize' : '${chunkSize + 1}',
                 if (currentEndKey != null) 'endAt': '"$currentEndKey"',
               };
-              final uri = Uri.https(
-                'queuefix-d8ec5-default-rtdb.firebaseio.com',
+              final resp = await FirebaseAuthHelper.rtdbGet(
                 '/vijaya_holding/items.json',
-                queryParams,
+                queryParameters: queryParams,
+                timeout: const Duration(seconds: 30),
               );
-
-              final resp = await http.get(uri).timeout(const Duration(seconds: 30));
               if (resp.statusCode == 200) {
                 chunkLoaded = true;
                 final decoded = jsonDecode(resp.body);
@@ -636,15 +634,14 @@ class _DashScreenState extends State<DashScreen> {
       // Fallback: If REST returned empty, check wijaya_holding path
       if (fbList.isEmpty) {
         try {
-          final uriAlt = Uri.https(
-            'queuefix-d8ec5-default-rtdb.firebaseio.com',
+          final respAlt = await FirebaseAuthHelper.rtdbGet(
             '/wijaya_holding/items.json',
-            {
+            queryParameters: const {
               'orderBy': '"\$key"',
               'limitToLast': '80',
             },
+            timeout: const Duration(seconds: 8),
           );
-          final respAlt = await http.get(uriAlt).timeout(const Duration(seconds: 8));
           if (respAlt.statusCode == 200) {
             final decodedAlt = jsonDecode(respAlt.body);
             processData(decodedAlt);
@@ -729,17 +726,15 @@ class _DashScreenState extends State<DashScreen> {
     });
 
     try {
-      final uri = Uri.https(
-        'queuefix-d8ec5-default-rtdb.firebaseio.com',
+      final resp = await FirebaseAuthHelper.rtdbGet(
         '/vijaya_holding/items.json',
-        {
+        queryParameters: {
           'orderBy': '"\$key"',
           'endAt': '"$_oldestKey"',
           'limitToLast': '400',
         },
+        timeout: const Duration(seconds: 30),
       );
-
-      final resp = await http.get(uri).timeout(const Duration(seconds: 30));
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         if (data is Map && data.isNotEmpty) {

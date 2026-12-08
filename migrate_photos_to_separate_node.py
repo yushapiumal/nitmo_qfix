@@ -1,14 +1,23 @@
+import os
 import urllib.request
+import urllib.parse
 import json
 import time
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 BASE_URL = 'https://queuefix-d8ec5-default-rtdb.firebaseio.com'
+AUTH_TOKEN = os.environ.get('FIREBASE_AUTH_TOKEN', '').strip()
+
+def with_auth(url):
+    if not AUTH_TOKEN:
+        return url
+    sep = '&' if '?' in url else '?'
+    return f"{url}{sep}auth={urllib.parse.quote(AUTH_TOKEN, safe='')}"
 
 def fetch_all_items():
     print("⏳ Downloading items index from Realtime Database...")
-    url = f"{BASE_URL}/vijaya_holding/items.json"
+    url = with_auth(f"{BASE_URL}/vijaya_holding/items.json")
     req = urllib.request.Request(url)
     with urllib.request.urlopen(req) as resp:
         return json.loads(resp.read().decode('utf-8'))
@@ -40,7 +49,7 @@ def migrate_single_item(item_key, item_data):
             'updated_at': int(time.time() * 1000)
         }).encode('utf-8')
         
-        photo_url = f"{BASE_URL}/item_photos/{clean_key}.json"
+        photo_url = with_auth(f"{BASE_URL}/item_photos/{clean_key}.json")
         put_req = urllib.request.Request(photo_url, data=photo_payload, method='PUT')
         with urllib.request.urlopen(put_req, timeout=15) as resp:
             if resp.status not in (200, 204):
@@ -49,7 +58,7 @@ def migrate_single_item(item_key, item_data):
         # 2. Update item's photo_url in vijaya_holding/items node to lightweight reference
         link_reference = f"rtdb://item_photos/{clean_key}"
         link_payload = json.dumps(link_reference).encode('utf-8')
-        item_ref_url = f"{BASE_URL}/vijaya_holding/items/{item_key}/photo_url.json"
+        item_ref_url = with_auth(f"{BASE_URL}/vijaya_holding/items/{item_key}/photo_url.json")
         patch_req = urllib.request.Request(item_ref_url, data=link_payload, method='PUT')
         with urllib.request.urlopen(patch_req, timeout=15) as resp:
             if resp.status not in (200, 204):

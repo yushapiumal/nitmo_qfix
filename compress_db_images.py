@@ -6,17 +6,26 @@ Target: Max 200 KB per photo (typically 50-80 KB)
 Only updates photo_url; all other fields remain 100% untouched.
 """
 
+import os
 import sys
 import io
 import json
 import base64
 import time
 import urllib.request
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from PIL import Image
 
 DB_BASE_URL = "https://queuefix-d8ec5-default-rtdb.firebaseio.com/vijaya_holding/items"
 MAX_BASE64_CHARS = 200 * 1024  # 200 KB
+AUTH_TOKEN = os.environ.get("FIREBASE_AUTH_TOKEN", "").strip()
+
+def with_auth(url):
+    if not AUTH_TOKEN:
+        return url
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}auth={urllib.parse.quote(AUTH_TOKEN, safe='')}"
 
 def compress_image_base64(raw_base64):
     clean = raw_base64
@@ -66,7 +75,7 @@ def patch_single_item(key, name, old_photo):
         new_len = len(new_photo)
         saved = old_len - new_len
 
-        url = f"{DB_BASE_URL}/{key}.json"
+        url = with_auth(f"{DB_BASE_URL}/{key}.json")
         payload = json.dumps({"photo_url": new_photo, "updated_at": int(time.time() * 1000)}).encode('utf-8')
         req = urllib.request.Request(url, data=payload, headers={'Content-Type': 'application/json'}, method='PATCH')
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -84,7 +93,7 @@ def main():
     print("=" * 60)
     print("\n[Step 1/3] Downloading full database catalog...")
 
-    req = urllib.request.urlopen(f"{DB_BASE_URL}.json")
+    req = urllib.request.urlopen(with_auth(f"{DB_BASE_URL}.json"))
     raw_data = req.read().decode('utf-8')
     all_items = json.loads(raw_data)
 

@@ -1,0 +1,62 @@
+name: Daily Reorder Email (9:00 AM Sri Lanka)
+
+on:
+  schedule:
+    # 03:30 UTC == 09:00 AM Asia/Colombo (UTC+5:30, no DST)
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run only (preview in logs without sending email)'
+        required: true
+        type: boolean
+        default: true
+      threshold:
+        description: 'Low stock threshold (alert items strictly below this qty)'
+        required: false
+        type: string
+        default: '5'
+
+permissions:
+  contents: read
+
+jobs:
+  send-reorder-email:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: email_alert_service
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: email_alert_service/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --omit=dev
+
+      - name: Run Daily Consolidated Reorder Report
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          LOW_STOCK_THRESHOLD: ${{ github.event_name == 'workflow_dispatch' && inputs.threshold != '' && inputs.threshold || '5' }}
+          MAIL_DRIVER: smtp
+          MAIL_HOST: email-smtp.us-east-1.amazonaws.com
+          MAIL_PORT: '465'
+          MAIL_ENCRYPTION: ssl
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          MAIL_ADDRESS: rype3-dtaas-platform@rype3.com
+          MAIL_NAME: Wijaya Holding Inventory
+          MAIL_TO: oshangeekiyanage87@gmail.com
+          MAIL_CC: viraj.abayarathna@gmail.com,piumal0713@gmail.com
+          FIREBASE_DB_URL: https://queuefix-d8ec5-default-rtdb.firebaseio.com
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_AUTH_EMAIL: ${{ secrets.FIREBASE_AUTH_EMAIL }}
+          FIREBASE_AUTH_PASSWORD: ${{ secrets.FIREBASE_AUTH_PASSWORD }}
+        run: node src/sendLowStockReport.js

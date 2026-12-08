@@ -1,0 +1,19 @@
+{
+  "name": "wijaya-low-stock-email-service",
+  "version": "1.0.0",
+  "description": "Node.js backend service for sending low-stock (< 5 qty) email alerts via AWS SES SMTP",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "preview": "node src/sendLowStockReport.js --dry-run",
+    "preview-html": "node src/sendLowStockReport.js --dry-run --save-html",
+    "send-report": "node src/sendLowStockReport.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^6.10.0"
+  }
+}

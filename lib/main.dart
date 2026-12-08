@@ -8,6 +8,7 @@ import 'package:internet_connection_checker/internet_connection_checker.dart';
 import 'package:overlay_support/overlay_support.dart';
 import 'package:provider/provider.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/l10n/l10n.dart';
 import 'package:qfix_nitmo_new/provider/locale_provider.dart';
@@ -22,6 +23,7 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+  await FirebaseAuthHelper.ensureSignedIn();
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.dumpErrorToConsole(details);
@@ -72,6 +74,9 @@ class _NitmoAPPState extends State<NitmoAPP> {
         .onStatusChange
         .listen((InternetConnectionStatus event) async {
       final hasInternet = event == InternetConnectionStatus.connected;
+      if (hasInternet) {
+        unawaited(FirebaseAuthHelper.ensureSignedIn());
+      }
       setState(() {
         hasConnection = hasInternet;
       });

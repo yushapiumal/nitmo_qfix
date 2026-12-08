@@ -1,18 +1,65 @@
 {
   "rules": {
-    ".read": true,
-    ".write": true,
+    ".read": false,
+    ".write": false,
     "vijaya_holding": {
       "items": {
-        ".indexOn": ["timestamp", "created_at", "item_name", "sku"]
+        ".read": "auth != null",
+        ".indexOn": ["timestamp", "created_at", "item_name", "sku"],
+        "$itemId": {
+          ".write": "auth != null",
+          ".validate": "!newData.exists() || newData.hasChildren()"
+        }
       },
       "stock_logs": {
-        ".indexOn": ["item_key", "type", "created_at"]
+        ".read": "auth != null",
+        ".indexOn": ["item_key", "type", "created_at"],
+        "$logId": {
+          ".write": "auth != null && !data.exists()",
+          ".validate": "newData.hasChildren(['item_key', 'type', 'timestamp'])"
+        }
+      },
+      "activity_logs": {
+        ".read": "auth != null",
+        ".indexOn": ["timestamp", "created_at", "action"],
+        "$logId": {
+          ".write": "auth != null && !data.exists()",
+          ".validate": "newData.hasChildren(['action', 'timestamp'])"
+        }
+      },
+      "suggestions": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".validate": "newData.hasChildren()"
+      },
+      "last_approval_change": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".validate": "newData.hasChildren(['item_key', 'ts'])"
+      },
+      "locations": {
+        ".read": "auth != null",
+        "$locId": {
+          ".write": "auth != null",
+          ".validate": "!newData.exists() || newData.hasChildren()"
+        }
       }
     },
     "wijaya_holding": {
       "items": {
-        ".indexOn": ["timestamp", "created_at", "item_name", "sku"]
+        ".read": "auth != null",
+        ".indexOn": ["timestamp", "created_at", "item_name", "sku"],
+        "$itemId": {
+          ".write": "auth != null",
+          ".validate": "!newData.exists() || newData.hasChildren()"
+        }
+      }
+    },
+    "item_photos": {
+      "$photoId": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".validate": "!newData.exists() || (newData.hasChildren(['image_base64']) && newData.child('image_base64').isString() && newData.child('image_base64').val().length <= 1500000)"
       }
     }
   }

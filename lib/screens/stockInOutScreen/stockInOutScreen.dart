@@ -6,10 +6,10 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/helper/firebase_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/item_search_helper.dart';
 import 'package:qfix_nitmo_new/helper/items_storage_helper.dart';
@@ -167,11 +167,10 @@ class _StockInOutScreenState extends State<StockInOutScreen>
     }
 
     try {
-      final uri = Uri.https(
-        'queuefix-d8ec5-default-rtdb.firebaseio.com',
+      final resp = await FirebaseAuthHelper.rtdbGet(
         '/vijaya_holding/items.json',
+        timeout: const Duration(seconds: 12),
       );
-      final resp = await http.get(uri).timeout(const Duration(seconds: 12));
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map) {

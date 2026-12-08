@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 
 /// Helper to manage uploading images to Cloud Firestore and Firebase Cloud Storage,
 /// and linking the reference URL in Firebase Realtime Database (RTDB).
@@ -40,17 +41,11 @@ class FirebaseImageHelper {
       };
 
       try {
-        final uri = Uri.https(
-          'queuefix-d8ec5-default-rtdb.firebaseio.com',
+        final res = await FirebaseAuthHelper.rtdbPut(
           '/item_photos/$cleanKey.json',
+          payload,
+          timeout: const Duration(seconds: 10),
         );
-        final res = await http
-            .put(
-              uri,
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode(payload),
-            )
-            .timeout(const Duration(seconds: 10));
         if (res.statusCode >= 200 && res.statusCode < 300) {
           return rtdbUri;
         }
@@ -58,6 +53,7 @@ class FirebaseImageHelper {
         debugPrint("RTDB REST photo save notice for $cleanKey: $restErr");
       }
 
+      await FirebaseAuthHelper.ensureSignedIn();
       await _rtdb
           .ref('item_photos/$cleanKey')
           .set(payload)
@@ -105,11 +101,12 @@ class FirebaseImageHelper {
         "https://firebasestorage.googleapis.com/v0/b/$bucketName/o?name=${Uri.encodeComponent(filename)}&uploadType=media",
       );
 
+      final headers = await FirebaseAuthHelper.buildStorageHeaders(
+        contentType: 'image/jpeg',
+      );
       final response = await http.post(
         uploadUri,
-        headers: {
-          'Content-Type': 'image/jpeg',
-        },
+        headers: headers,
         body: bytes,
       ).timeout(const Duration(seconds: 8));
 
@@ -169,11 +166,10 @@ class FirebaseImageHelper {
 
     // 1. Check RTDB dedicated 'item_photos/$docId' node via fast REST GET first
     try {
-      final uri = Uri.https(
-        'queuefix-d8ec5-default-rtdb.firebaseio.com',
+      final resp = await FirebaseAuthHelper.rtdbGet(
         '/item_photos/$docId.json',
+        timeout: const Duration(seconds: 8),
       );
-      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map) {
@@ -195,6 +191,7 @@ class FirebaseImageHelper {
 
     // 2. Fallback to RTDB SDK
     try {
+      await FirebaseAuthHelper.ensureSignedIn();
       final snap = await _rtdb.ref('item_photos/$docId').get().timeout(const Duration(seconds: 5));
       if (snap.exists && snap.value != null) {
         final data = Map<String, dynamic>.from(snap.value as Map);

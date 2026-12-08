@@ -1,10 +1,9 @@
 import 'dart:convert';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:http/http.dart' as http;
 import 'package:localstorage/localstorage.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 
 class StockLogHelper {
-  static const String _rtdbHost = 'queuefix-d8ec5-default-rtdb.firebaseio.com';
   static final LocalStorage _storage = LocalStorage('qfix');
 
   /// Gets the currently active logged in user's display name
@@ -101,15 +100,13 @@ class StockLogHelper {
 
     try {
       // 1. Dedicated stock transactions ledger (REST-first for speed & reliability)
-      final uri = Uri.https(_rtdbHost, '/vijaya_holding/stock_logs.json');
-      final res = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(restPayload),
-          )
-          .timeout(const Duration(seconds: 6));
+      final res = await FirebaseAuthHelper.rtdbPost(
+        '/vijaya_holding/stock_logs.json',
+        restPayload,
+        timeout: const Duration(seconds: 6),
+      );
       if (res.statusCode < 200 || res.statusCode >= 300) {
+        await FirebaseAuthHelper.ensureSignedIn();
         await FirebaseDatabase.instance
             .ref('vijaya_holding/stock_logs')
             .push()
@@ -118,6 +115,7 @@ class StockLogHelper {
       }
     } catch (_) {
       try {
+        await FirebaseAuthHelper.ensureSignedIn();
         await FirebaseDatabase.instance
             .ref('vijaya_holding/stock_logs')
             .push()
@@ -128,15 +126,13 @@ class StockLogHelper {
 
     try {
       // 2. Main activity logs node (live-synced with web dashboard)
-      final uri = Uri.https(_rtdbHost, '/vijaya_holding/activity_logs.json');
-      final res = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(restPayload),
-          )
-          .timeout(const Duration(seconds: 6));
+      final res = await FirebaseAuthHelper.rtdbPost(
+        '/vijaya_holding/activity_logs.json',
+        restPayload,
+        timeout: const Duration(seconds: 6),
+      );
       if (res.statusCode < 200 || res.statusCode >= 300) {
+        await FirebaseAuthHelper.ensureSignedIn();
         await FirebaseDatabase.instance
             .ref('vijaya_holding/activity_logs')
             .push()
@@ -145,6 +141,7 @@ class StockLogHelper {
       }
     } catch (_) {
       try {
+        await FirebaseAuthHelper.ensureSignedIn();
         await FirebaseDatabase.instance
             .ref('vijaya_holding/activity_logs')
             .push()
@@ -400,8 +397,11 @@ class StockLogHelper {
   }) async {
     int prevQty = 0;
     try {
-      final uri = Uri.https(_rtdbHost, '/vijaya_holding/items/$itemKey.json');
-      final getResp = await http.get(uri).timeout(const Duration(seconds: 8));
+      final path = '/vijaya_holding/items/$itemKey.json';
+      final getResp = await FirebaseAuthHelper.rtdbGet(
+        path,
+        timeout: const Duration(seconds: 8),
+      );
       if (getResp.statusCode != 200) {
         return StockMovementResult(
           success: false,
@@ -461,13 +461,11 @@ class StockLogHelper {
         },
       };
 
-      final patchResp = await http
-          .patch(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(patchPayload),
-          )
-          .timeout(const Duration(seconds: 8));
+      final patchResp = await FirebaseAuthHelper.rtdbPatch(
+        path,
+        patchPayload,
+        timeout: const Duration(seconds: 8),
+      );
 
       if (patchResp.statusCode < 200 || patchResp.statusCode >= 300) {
         return StockMovementResult(

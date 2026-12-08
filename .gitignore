@@ -41,3 +41,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Node.js / Email Alert Backend
+node_modules/
+.env
+email_alert_service/.env
+email_alert_service/node_modules/
+email_alert_service/preview_*.html
+

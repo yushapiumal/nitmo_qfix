@@ -5,7 +5,9 @@ Scans all items in 'vijaya_holding/items' and generates standard SKUs (CAT-BRD-S
 for any item where 'sku' is missing, empty, or equals its database key.
 """
 
+import os
 import urllib.request
+import urllib.parse
 import json
 import re
 import time
@@ -13,6 +15,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 DB_URL = "https://queuefix-d8ec5-default-rtdb.firebaseio.com/vijaya_holding/items.json"
 PATCH_BASE = "https://queuefix-d8ec5-default-rtdb.firebaseio.com/vijaya_holding/items"
+AUTH_TOKEN = os.environ.get("FIREBASE_AUTH_TOKEN", "").strip()
+
+def with_auth(url):
+    if not AUTH_TOKEN:
+        return url
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}auth={urllib.parse.quote(AUTH_TOKEN, safe='')}"
 
 CATEGORY_MAP = {
     "fuse": "FUS",
@@ -153,7 +162,7 @@ def generate_sku(item):
 
 def fetch_all_items():
     print("Fetching items from Firebase RTDB...")
-    req = urllib.request.Request(DB_URL, headers={"User-Agent": "Mozilla/5.0"})
+    req = urllib.request.Request(with_auth(DB_URL), headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return data or {}
@@ -161,7 +170,7 @@ def fetch_all_items():
 def patch_item_sku(item_key, new_sku):
     for attempt in range(3):
         try:
-            url = f"{PATCH_BASE}/{item_key}.json"
+            url = with_auth(f"{PATCH_BASE}/{item_key}.json")
             payload = json.dumps({"sku": new_sku, "item_code": new_sku}).encode("utf-8")
             req = urllib.request.Request(url, data=payload, method="PATCH", headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=15) as resp:

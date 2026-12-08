@@ -4,9 +4,9 @@ A web dashboard for **Wijaya Holding** built with modern responsive HTML5, Tailw
 
 ## Features
 - **Light Color Theme**: Executive corporate light design with slate and blue accents, high contrast typography, and responsive cards & tables.
-- **Simple Authentication**:
-  - **Username**: `admin`
-  - **Password**: `wijaya@123`
+- **Firebase Authentication**:
+  - Secured with Firebase Email/Password authentication (admin accounts managed in Firebase Console → Authentication → Users).
+  - All Realtime Database SDK and REST calls require a valid Firebase ID token.
 - **Full Mobile & Desktop Responsiveness**:
   - Automatic mobile screen detection defaulting to touch-friendly card grid view with smooth view switching.
   - Responsive modals and drawers that dynamically expand for comfortable mobile touch interaction.

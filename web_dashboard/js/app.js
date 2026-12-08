@@ -10,13 +10,19 @@ const firebaseConfig = {
   messagingSenderId: "58727645973"
 };
 
+const RTDB_BASE_URL = "https://queuefix-d8ec5-default-rtdb.firebaseio.com";
+let firebaseAuth = null;
 let firebaseDb = null;
 let firebaseStorage = null;
 let rtdbConnected = false;
+let dashboardInitializedForUid = null;
 
 try {
   if (typeof firebase !== 'undefined') {
     firebase.initializeApp(firebaseConfig);
+    if (typeof firebase.auth === 'function') {
+      firebaseAuth = firebase.auth();
+    }
     firebaseDb = firebase.database();
     if (typeof firebase.storage === 'function') {
       firebaseStorage = firebase.storage();
@@ -24,6 +30,41 @@ try {
   }
 } catch (e) {
   console.warn("Firebase initialization notice:", e);
+}
+
+async function getFirebaseIdToken(forceRefresh = false) {
+  if (!firebaseAuth || !firebaseAuth.currentUser) return null;
+  try {
+    return await firebaseAuth.currentUser.getIdToken(forceRefresh);
+  } catch (e) {
+    console.warn("Failed to retrieve Firebase ID token:", e);
+    return null;
+  }
+}
+
+async function buildAuthenticatedRtdbUrl(path, queryParams = {}, forceRefresh = false) {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const url = new URL(`${RTDB_BASE_URL}${cleanPath}`);
+  Object.entries(queryParams || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null) {
+      url.searchParams.set(k, String(v));
+    }
+  });
+  const token = await getFirebaseIdToken(forceRefresh);
+  if (token) {
+    url.searchParams.set('auth', token);
+  }
+  return url.toString();
+}
+
+async function rtdbFetch(path, options = {}, queryParams = {}) {
+  const url = await buildAuthenticatedRtdbUrl(path, queryParams, false);
+  const res = await fetch(url, options);
+  if (res.status === 401 && firebaseAuth && firebaseAuth.currentUser) {
+    const retryUrl = await buildAuthenticatedRtdbUrl(path, queryParams, true);
+    return await fetch(retryUrl, options);
+  }
+  return res;
 }
 
 // --------------------------------------------------------------------------
@@ -60,17 +101,39 @@ let activityCurrentPage = 1;
 let activityPageSize = 25;
 
 // --------------------------------------------------------------------------
-// AUTHENTICATION (username: admin, password: wijaya@123)
+// FIREBASE AUTHENTICATION
 // --------------------------------------------------------------------------
-const AUTH_KEY = 'wijaya_dashboard_auth';
+function detachRealtimeListeners() {
+  if (!firebaseDb) return;
+  try {
+    const path = window.currentDbPath || 'vijaya_holding/items';
+    firebaseDb.ref(path).off();
+    firebaseDb.ref('vijaya_holding/activity_logs').off();
+    firebaseDb.ref('.info/connected').off();
+  } catch (e) {
+    console.warn("Error detaching RTDB listeners:", e);
+  }
+  realtimeListenersAttached = false;
+  dashboardInitializedForUid = null;
+}
 
 function checkAuthOnLoad() {
-  const isAuth = localStorage.getItem(AUTH_KEY) === 'true';
-  if (isAuth) {
-    showDashboard();
-  } else {
+  if (!firebaseAuth) {
     showLogin();
+    return;
   }
+
+  firebaseAuth.onAuthStateChanged((user) => {
+    if (user && !user.isAnonymous) {
+      if (dashboardInitializedForUid !== user.uid) {
+        dashboardInitializedForUid = user.uid;
+        showDashboard();
+      }
+    } else {
+      detachRealtimeListeners();
+      showLogin();
+    }
+  });
 }
 
 function showLogin() {
@@ -87,28 +150,68 @@ function showDashboard() {
   initFirebaseListener();
 }
 
-function handleLogin(e) {
+async function handleLogin(e) {
   e.preventDefault();
-  const user = document.getElementById('loginUsername').value.trim();
-  const pass = document.getElementById('loginPassword').value;
+  const emailInput = document.getElementById('loginEmail');
+  const passInput = document.getElementById('loginPassword');
   const alertBox = document.getElementById('loginAlert');
   const alertText = document.getElementById('loginAlertText');
+  const submitBtn = document.getElementById('loginSubmitBtn');
 
-  if (user === 'admin' && pass === 'wijaya@123') {
-    localStorage.setItem(AUTH_KEY, 'true');
-    alertBox.classList.add('hidden');
-    showDashboard();
-    showToast("Signed in successfully as Administrator", "success");
-  } else {
-    alertText.textContent = "Invalid username or password. Check credentials.";
+  const email = (emailInput ? emailInput.value : '').trim();
+  const pass = passInput ? passInput.value : '';
+
+  if (!firebaseAuth) {
+    alertText.textContent = "Firebase Authentication SDK failed to load. Please refresh.";
     alertBox.classList.remove('hidden');
     lucide.createIcons();
+    return;
+  }
+
+  alertBox.classList.add('hidden');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span>Signing in...</span>';
+  }
+
+  try {
+    await firebaseAuth.signInWithEmailAndPassword(email, pass);
+    if (passInput) passInput.value = '';
+    showToast("Signed in successfully as Administrator", "success");
+  } catch (err) {
+    let msg = "Invalid email or password. Please check your credentials.";
+    if (err && err.code === 'auth/too-many-requests') {
+      msg = "Too many failed attempts. Please wait a moment and try again.";
+    } else if (err && err.code === 'auth/network-request-failed') {
+      msg = "Network error. Please check your internet connection.";
+    } else if (err && err.code === 'auth/user-disabled') {
+      msg = "This admin account has been disabled.";
+    } else if (err && err.code === 'auth/operation-not-allowed') {
+      msg = "Email/Password sign-in is not enabled in Firebase Console yet.";
+    }
+    alertText.textContent = msg;
+    alertBox.classList.remove('hidden');
+    lucide.createIcons();
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '<span>Sign In to Dashboard</span><i data-lucide="arrow-right" class="w-4 h-4"></i>';
+      lucide.createIcons();
+    }
   }
 }
 
-function handleLogout() {
+async function handleLogout() {
   if (confirm("Are you sure you want to sign out from Wijaya Holding Dashboard?")) {
-    localStorage.removeItem(AUTH_KEY);
+    detachRealtimeListeners();
+    try {
+      if (firebaseAuth) {
+        await firebaseAuth.signOut();
+      }
+    } catch (e) {
+      console.warn("Sign out notice:", e);
+    }
+    localStorage.removeItem('wijaya_dashboard_auth');
     showLogin();
     showToast("Signed out successfully", "info");
   }
@@ -158,19 +261,19 @@ let allItemsLoaded = false;    // True when initial load completed
 let realtimeListenersAttached = false;
 
 async function fetchTotalDatabaseCount() {
-  const endpoints = [
-    'https://queuefix-d8ec5-default-rtdb.firebaseio.com/vijaya_holding/items.json?shallow=true',
-    'https://queuefix-d8ec5-default-rtdb.firebaseio.com/wijaya_holding/items.json?shallow=true'
+  const paths = [
+    '/vijaya_holding/items.json',
+    '/wijaya_holding/items.json'
   ];
 
-  for (const url of endpoints) {
+  for (const path of paths) {
     try {
-      const res = await fetch(url);
+      const res = await rtdbFetch(path, {}, { shallow: 'true' });
       if (res.ok) {
         const data = await res.json();
         if (data && typeof data === 'object') {
           const count = Object.keys(data).length;
-          if (count > 0 || url.includes('vijaya_holding')) {
+          if (count > 0 || path.includes('vijaya_holding')) {
             totalDbCount = count;
             updateTotalCountBadges(count);
             return count;
@@ -422,18 +525,18 @@ function handleDatabaseSnapshot(data) {
 }
 
 async function fallbackFetchAll() {
-  const endpoints = [
-    `https://queuefix-d8ec5-default-rtdb.firebaseio.com/vijaya_holding/items.json`,
-    `https://queuefix-d8ec5-default-rtdb.firebaseio.com/wijaya_holding/items.json`
+  const paths = [
+    '/vijaya_holding/items.json',
+    '/wijaya_holding/items.json'
   ];
 
-  for (const url of endpoints) {
+  for (const path of paths) {
     try {
-      const res = await fetch(url);
+      const res = await rtdbFetch(path);
       if (res.ok) {
         const data = await res.json();
         if (data && typeof data === 'object' && Object.keys(data).length > 0) {
-          window.currentDbPath = url.includes('vijaya_holding') ? 'vijaya_holding/items' : 'wijaya_holding/items';
+          window.currentDbPath = path.includes('vijaya_holding') ? 'vijaya_holding/items' : 'wijaya_holding/items';
           const pathEl = document.getElementById('dbPathDisplay');
           if (pathEl) pathEl.textContent = window.currentDbPath;
           return data;
@@ -734,7 +837,7 @@ async function resolveFirestoreImage(uri) {
     // 2. Fallback to RTDB REST API
     if (!b64) {
       try {
-        const res = await fetch(`https://queuefix-d8ec5-default-rtdb.firebaseio.com/item_photos/${cleanKey}.json`);
+        const res = await rtdbFetch(`/item_photos/${cleanKey}.json`);
         if (res.ok) {
           const data = await res.json();
           b64 = data && data.image_base64;
@@ -805,7 +908,7 @@ async function saveImageToFirestore(base64Data, itemKey) {
 
   // 2. REST API fallback to RTDB item_photos
   try {
-    const res = await fetch(`https://queuefix-d8ec5-default-rtdb.firebaseio.com/item_photos/${cleanKey}.json`, {
+    const res = await rtdbFetch(`/item_photos/${cleanKey}.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1533,7 +1636,7 @@ async function applyBulkCategory() {
 
   const fallbackRestMultiPatch = async () => {
     try {
-      const res = await fetch('https://queuefix-d8ec5-default-rtdb.firebaseio.com/.json', {
+      const res = await rtdbFetch('/.json', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(multiUpdates),
@@ -1813,8 +1916,7 @@ async function saveNewItem(e) {
       if (firebaseDb) {
         await firebaseDb.ref(`${targetPath}/${newKey}`).set(newItemPayload);
       } else {
-        const putUrl = `https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}/${newKey}.json`;
-        const res = await fetch(putUrl, {
+        const res = await rtdbFetch(`/${targetPath}/${newKey}.json`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(newItemPayload)
@@ -2011,14 +2113,14 @@ async function saveQuickPrice(e, goNext = false) {
   if (firebaseDb) {
     firebaseDb.ref(targetPath).update(pricePayload).catch(err => {
       console.warn("RTDB price update fallback notice:", err);
-      fetch(`https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`, {
+      rtdbFetch(`/${targetPath}.json`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(pricePayload)
       }).catch(console.warn);
     });
   } else {
-    fetch(`https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`, {
+    rtdbFetch(`/${targetPath}.json`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(pricePayload)
@@ -2386,8 +2488,7 @@ async function saveItemEdit(e) {
 
   const fallbackRestPatch = async () => {
     try {
-      const patchUrl = `https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`;
-      const res = await fetch(patchUrl, {
+      const res = await rtdbFetch(`/${targetPath}.json`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatedPayload)
@@ -2889,8 +2990,7 @@ async function saveQtLocations(itemKey) {
     if (firebaseDb) {
       await firebaseDb.ref(targetPath).update(updatedPayload);
     } else {
-      const patchUrl = `https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`;
-      await fetch(patchUrl, {
+      await rtdbFetch(`/${targetPath}.json`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatedPayload)
@@ -4061,7 +4161,7 @@ async function executeDeleteItem() {
       }
     } else {
       // Fallback REST DELETE
-      await fetch(`https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`, { method: 'DELETE' });
+      await rtdbFetch(`/${targetPath}.json`, { method: 'DELETE' });
     }
 
     // Add to local activity logs
@@ -4454,8 +4554,8 @@ async function removeAdminApprovalFlag(key) {
 
   const fallbackPatch = async () => {
     try {
-      const res = await fetch(
-        `https://queuefix-d8ec5-default-rtdb.firebaseio.com/${targetPath}.json`,
+      const res = await rtdbFetch(
+        `/${targetPath}.json`,
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
@@ -4463,8 +4563,8 @@ async function removeAdminApprovalFlag(key) {
         }
       );
       if (res.ok) {
-        fetch(
-          'https://queuefix-d8ec5-default-rtdb.firebaseio.com/vijaya_holding/last_approval_change.json',
+        rtdbFetch(
+          '/vijaya_holding/last_approval_change.json',
           {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
