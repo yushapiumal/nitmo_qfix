@@ -976,10 +976,33 @@ function formatPhotoSrc(photo) {
 // --------------------------------------------------------------------------
 // STATS / KPIS
 // --------------------------------------------------------------------------
+function parseNumericPriceValue(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (raw === null || raw === undefined) return 0;
+  const noCommas = String(raw).replace(/,/g, '');
+  const match = noCommas.match(/\d+(?:\.\d+)?/);
+  if (!match) return 0;
+  const parsed = parseFloat(match[0]);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function itemHasPriceAdded(it) {
+  if (!it || typeof it !== 'object') return false;
+  return (
+    parseNumericPriceValue(it.itemRetailPrice) > 0 ||
+    parseNumericPriceValue(it.price) > 0 ||
+    parseNumericPriceValue(it.item_price) > 0 ||
+    parseNumericPriceValue(it.work_in_price) > 0 ||
+    parseNumericPriceValue(it.priority_price) > 0 ||
+    parseNumericPriceValue(it.technician_price) > 0
+  );
+}
+
 function renderKPIs() {
   let totalQty = 0;
   let totalValue = 0;
   let lowStockCount = 0;
+  let pricedCount = 0;
 
   allItems.forEach((it) => {
     const qty = getItemQtyNumber(it);
@@ -989,16 +1012,31 @@ function renderKPIs() {
     if (qty <= 5) {
       lowStockCount++;
     }
+    if (itemHasPriceAdded(it)) {
+      pricedCount++;
+    }
   });
 
   const totalCount = Math.max(totalDbCount, allItems.length);
+  const completenessPct = allItems.length > 0 ? (pricedCount / allItems.length) * 100 : 0;
+  const completenessText = `${completenessPct.toFixed(2)}%`;
+
   document.getElementById('statTotalItems').textContent = totalCount.toLocaleString();
   document.getElementById('statTotalQty').textContent = totalQty.toLocaleString();
   document.getElementById('statTotalValuation').textContent = "Rs. " + totalValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   document.getElementById('statLowStock').textContent = lowStockCount.toLocaleString();
 
   document.getElementById('filteredCount').textContent = filteredItems.length.toLocaleString();
-  document.getElementById('totalItemsCount').textContent = totalCount.toLocaleString();
+  const totalItemsEl = document.getElementById('totalItemsCount');
+  if (totalItemsEl) totalItemsEl.textContent = totalCount.toLocaleString();
+
+  const completenessEl = document.getElementById('stockCompletenessPct');
+  if (completenessEl) completenessEl.textContent = completenessText;
+  const completenessWrapper = document.getElementById('stockCompletenessWrapper');
+  if (completenessWrapper) {
+    completenessWrapper.title = `${pricedCount.toLocaleString()} of ${allItems.length.toLocaleString()} items have a price added`;
+  }
+
   const pagDb = document.getElementById('paginationDbTotalText');
   if (pagDb) pagDb.textContent = totalCount.toLocaleString();
   const badge = document.getElementById('catalogCountBadge');

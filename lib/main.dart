@@ -23,7 +23,9 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
-  await FirebaseAuthHelper.ensureSignedIn();
+  // Sign in asynchronously without blocking first frame on slow/offline networks;
+  // FirebaseAuthHelper.rtdb* calls automatically await the same in-flight future.
+  unawaited(FirebaseAuthHelper.ensureSignedIn());
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.dumpErrorToConsole(details);

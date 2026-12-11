@@ -1,8 +1,9 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
-/// Pre-normalized, lightweight representation of an inventory item so
-/// autocomplete suggestions and full searches across Item Name, Category,
-/// Sub-Category, Model Number, SKU, and other fields run in <2ms.
+/// Pre-normalized, lightweight representation of an inventory item for
+/// sub-millisecond on-device full-text search across Item Name, SKU, Model,
+/// Category, Sub-Category, CC Code, Location(s), Options, and full Description.
 class IndexedInventoryItem {
   final Map<String, dynamic> item;
   final String key;
@@ -11,6 +12,9 @@ class IndexedInventoryItem {
   final String model;
   final String category;
   final String subCategory;
+  final String description;
+  final String location;
+  final String options;
   final String price;
   final int qty;
 
@@ -19,6 +23,9 @@ class IndexedInventoryItem {
   final String modelLower;
   final String categoryLower;
   final String subCategoryLower;
+  final String descriptionLower;
+  final String locationLower;
+  final String optionsLower;
   final String rawLower;
   final String cleanText;
   final String compactAll;
@@ -28,6 +35,14 @@ class IndexedInventoryItem {
   final String compactCategory;
   final String compactSubCategory;
 
+  /// Per-field normalized token & stem sets for weighted full-text scoring.
+  final Set<String> idTokens; // SKU, model, cc_code
+  final Set<String> nameTokens; // item_name
+  final Set<String> categoryTokens; // category, sub_category
+  final Set<String> metaTokens; // location, locations, options, extra_options
+  final Set<String> descTokens; // description & other text fields
+  final List<String> nameTokenOrder; // ordered tokens in name for proximity bonus
+
   const IndexedInventoryItem({
     required this.item,
     required this.key,
@@ -36,6 +51,9 @@ class IndexedInventoryItem {
     required this.model,
     required this.category,
     required this.subCategory,
+    required this.description,
+    required this.location,
+    required this.options,
     required this.price,
     required this.qty,
     required this.nameLower,
@@ -43,6 +61,9 @@ class IndexedInventoryItem {
     required this.modelLower,
     required this.categoryLower,
     required this.subCategoryLower,
+    required this.descriptionLower,
+    required this.locationLower,
+    required this.optionsLower,
     required this.rawLower,
     required this.cleanText,
     required this.compactAll,
@@ -51,6 +72,12 @@ class IndexedInventoryItem {
     required this.compactModel,
     required this.compactCategory,
     required this.compactSubCategory,
+    required this.idTokens,
+    required this.nameTokens,
+    required this.categoryTokens,
+    required this.metaTokens,
+    required this.descTokens,
+    required this.nameTokenOrder,
   });
 
   String get displayTitle =>
@@ -61,18 +88,186 @@ class ItemSearchResult {
   final List<Map<String, dynamic>> items;
   final String? typoSuggestion;
   final bool isTypoCorrected;
+  final bool isPartialMatch;
+  final List<String> matchedTokens;
 
   const ItemSearchResult({
     required this.items,
     this.typoSuggestion,
     this.isTypoCorrected = false,
+    this.isPartialMatch = false,
+    this.matchedTokens = const [],
   });
 }
 
+/// Shared multi-token highlighter for both autocomplete suggestions and
+/// DashScreen full-text search result cards.
+class ItemSearchHighlighter {
+  static final RegExp _tokenSplit = RegExp(r'[^a-z0-9]+');
+
+  /// Extracts unique normalized search tokens from a raw query string.
+  static List<String> extractHighlightTokens(String query) {
+    final lower = query.trim().toLowerCase();
+    if (lower.isEmpty) return const [];
+    final seen = <String>{};
+    final tokens = <String>[];
+    for (final t in lower.split(_tokenSplit)) {
+      if (t.isNotEmpty && seen.add(t)) {
+        tokens.add(t);
+        final stemmed = ItemSearchIndex.stemToken(t);
+        if (stemmed != t && stemmed.length >= 3 && seen.add(stemmed)) {
+          tokens.add(stemmed);
+        }
+      }
+    }
+    // Match longer tokens first so sub-tokens don't fracture longer highlights
+    tokens.sort((a, b) => b.length.compareTo(a.length));
+    return tokens;
+  }
+
+  /// Builds `TextSpan`s highlighting EVERY matched full-text query token
+  /// (case-insensitive, supports out-of-order multi-word queries like `"lg 25uf"`).
+  static List<TextSpan> buildHighlightedSpans(
+    String text,
+    String query, {
+    Color highlightColor = Colors.black,
+    Color? highlightBackground,
+    FontWeight highlightWeight = FontWeight.bold,
+  }) {
+    if (text.isEmpty || query.trim().isEmpty) {
+      return [TextSpan(text: text)];
+    }
+
+    final tokens = extractHighlightTokens(query);
+    if (tokens.isEmpty) {
+      return [TextSpan(text: text)];
+    }
+
+    final lower = text.toLowerCase();
+    final ranges = <_HighlightRange>[];
+
+    for (final token in tokens) {
+      int start = 0;
+      while (true) {
+        final idx = lower.indexOf(token, start);
+        if (idx == -1) break;
+        ranges.add(_HighlightRange(idx, idx + token.length));
+        start = idx + token.length;
+      }
+    }
+
+    if (ranges.isEmpty) {
+      return [TextSpan(text: text)];
+    }
+
+    // Merge overlapping / adjacent highlight spans
+    ranges.sort((a, b) => a.start.compareTo(b.start));
+    final merged = <_HighlightRange>[ranges.first];
+    for (int i = 1; i < ranges.length; i++) {
+      final prev = merged.last;
+      final curr = ranges[i];
+      if (curr.start <= prev.end) {
+        merged[merged.length - 1] =
+            _HighlightRange(prev.start, math.max(prev.end, curr.end));
+      } else {
+        merged.add(curr);
+      }
+    }
+
+    final spans = <TextSpan>[];
+    int cursor = 0;
+    for (final r in merged) {
+      if (r.start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, r.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(r.start, r.end),
+          style: TextStyle(
+            fontWeight: highlightWeight,
+            color: highlightColor,
+            backgroundColor: highlightBackground,
+          ),
+        ),
+      );
+      cursor = r.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
+    }
+    return spans;
+  }
+
+  /// Extracts a concise snippet around the first matching token inside a long
+  /// text field (e.g. item description) so users see why the item matched.
+  static String? extractMatchSnippet(
+    String text,
+    String query, {
+    int maxChars = 110,
+  }) {
+    final clean = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean.isEmpty || query.trim().isEmpty) return null;
+
+    final tokens = extractHighlightTokens(query);
+    if (tokens.isEmpty) return null;
+
+    final lower = clean.toLowerCase();
+    int firstHit = -1;
+    for (final t in tokens) {
+      final idx = lower.indexOf(t);
+      if (idx != -1 && (firstHit == -1 || idx < firstHit)) {
+        firstHit = idx;
+      }
+    }
+    if (firstHit == -1) return null;
+
+    if (clean.length <= maxChars) return clean;
+
+    final half = maxChars ~/ 2;
+    int start = math.max(0, firstHit - half ~/ 2);
+    int end = math.min(clean.length, start + maxChars);
+    if (end - start < maxChars) {
+      start = math.max(0, end - maxChars);
+    }
+
+    final prefix = start > 0 ? '...' : '';
+    final suffix = end < clean.length ? '...' : '';
+    return '$prefix${clean.substring(start, end).trim()}$suffix';
+  }
+}
+
+class _HighlightRange {
+  final int start;
+  final int end;
+  const _HighlightRange(this.start, this.end);
+}
+
+/// On-device Full-Text Search Engine for inventory items.
+///
+/// Features:
+/// - Inverted token & stem index with fast prefix bucket lookup (<1ms queries)
+/// - Deep field extraction (name, SKU, model, category, sub-category, CC code,
+///   locations list, extra_options map, and full descriptions up to 2000 chars)
+/// - English plural/singular stemming ("capacitors" <-> "capacitor", "batteries" <-> "battery")
+/// - Multi-word per-token fuzzy typo tolerance (Damerau-Levenshtein)
+/// - BM25-inspired IDF + field-weighted relevance ranking + phrase/proximity boost
+/// - Automatic partial-match fallback for multi-word queries with zero full matches
 class ItemSearchIndex {
   static final RegExp _nonAlnum = RegExp(r'[^a-z0-9]');
-  static final RegExp _multiSpace = RegExp(r'\s+');
   static final RegExp _nonAlnumSplit = RegExp(r'[^a-z0-9]+');
+  static final RegExp _whitespaceSplit = RegExp(r'\s+');
+  static final RegExp _edgeNonAlnum = RegExp(r'^[^a-z0-9]+|[^a-z0-9]+$');
+  static final RegExp _letterDigitBoundary =
+      RegExp(r'(?<=[a-z])(?=[0-9])|(?<=[0-9])(?=[a-z])');
+  static final RegExp _hasDigit = RegExp(r'[0-9]');
+
+  /// Top-level-compatible factory for `compute(ItemSearchIndex.buildFromItems, items)`
+  /// so indexing thousands of items never blocks the Flutter UI thread.
+  static ItemSearchIndex buildFromItems(List<Map<String, dynamic>> items) {
+    final index = ItemSearchIndex();
+    index.rebuild(items);
+    return index;
+  }
 
   static const Set<String> _nonSearchableKeys = {
     'photo_url',
@@ -86,20 +281,158 @@ class ItemSearchIndex {
     'created_by',
     'createdBy',
     'updated_by',
+    'need_admin_approval',
+    'admin_approval_requested_at',
   };
 
   List<IndexedInventoryItem> _entries = const [];
   List<String> _distinctCategories = const [];
 
+  /// Exact token / stemmed token -> set of entry indices.
+  final Map<String, Set<int>> _invertedIndex = {};
+
+  /// 2-char prefix -> vocabulary tokens starting with that prefix (fast prefix & fuzzy lookup).
+  final Map<String, Set<String>> _prefixBuckets = {};
+
+  /// All indexed vocabulary tokens (for typo recovery).
+  final Set<String> _vocabulary = {};
+
+  /// IDF weight per indexed token.
+  final Map<String, double> _idf = {};
+
   int get length => _entries.length;
   bool get isEmpty => _entries.isEmpty;
 
-  /// Builds the normalized in-memory index whenever the item list updates.
+  /// Lightweight inventory-safe English stemmer (plural/singular & common suffixes).
+  static String stemToken(String token) {
+    final t = token.toLowerCase();
+    if (t.length <= 3 || _hasDigit.hasMatch(t)) return t;
+
+    if (t.endsWith('ies') && t.length > 4) {
+      // batteries -> battery, accessories -> accessory
+      return '${t.substring(0, t.length - 3)}y';
+    }
+    if (t.endsWith('ches') ||
+        t.endsWith('shes') ||
+        t.endsWith('xes') ||
+        t.endsWith('zes') ||
+        t.endsWith('sses')) {
+      // switches -> switch, brushes -> brush, boxes -> box
+      return t.substring(0, t.length - 2);
+    }
+    if (t.endsWith('ves') && t.length > 4) {
+      // valves stays valve via 's' rule; shelves -> shelf, knives -> knif/knife
+      if (t.endsWith('lves') && t != 'valves') {
+        return '${t.substring(0, t.length - 3)}f';
+      }
+    }
+    if (t.endsWith('s') && !t.endsWith('ss') && !t.endsWith('us') && !t.endsWith('is')) {
+      // capacitors -> capacitor, motors -> motor, fuses -> fuse
+      return t.substring(0, t.length - 1);
+    }
+    return t;
+  }
+
+  /// Tokenizes a string into normalized tokens, stemmed tokens, preserved
+  /// hyphenated codes (e.g. "s-240-12"), and letter-digit sub-tokens
+  /// (e.g. "25uF" -> ["25uf", "25", "uf"], "S240" -> ["s240", "s", "240"]).
+  static Set<String> _tokenizeField(String text, {List<String>? orderedOut}) {
+    final tokens = <String>{};
+    if (text.isEmpty) return tokens;
+
+    final lower = text.toLowerCase();
+
+    // Preserve hyphenated / slashed model & SKU codes as whole tokens too (e.g. "s-240-12")
+    if (lower.contains('-')) {
+      for (final chunk in lower.split(_whitespaceSplit)) {
+        if (!chunk.contains('-')) continue;
+        final trimmedChunk = chunk.replaceAll(_edgeNonAlnum, '');
+        if (trimmedChunk.length >= 2 && trimmedChunk.contains('-')) {
+          tokens.add(trimmedChunk);
+          final compactChunk = trimmedChunk.replaceAll(_nonAlnum, '');
+          if (compactChunk.length >= 2) tokens.add(compactChunk);
+        }
+      }
+    }
+
+    for (final raw in lower.split(_nonAlnumSplit)) {
+      if (raw.isEmpty) continue;
+      tokens.add(raw);
+      orderedOut?.add(raw);
+
+      final stem = stemToken(raw);
+      if (stem != raw) {
+        tokens.add(stem);
+      }
+
+      // Split letter/digit boundaries (e.g. "25uf" -> "25", "uf"; "s240" -> "s", "240")
+      if (raw.length >= 2 && _hasDigit.hasMatch(raw)) {
+        final parts = raw.split(_letterDigitBoundary);
+        if (parts.length > 1) {
+          for (final p in parts) {
+            if (p.isNotEmpty) {
+              tokens.add(p);
+              final pStem = stemToken(p);
+              if (pStem != p) tokens.add(pStem);
+            }
+          }
+        }
+      }
+    }
+    return tokens;
+  }
+
+  /// Recursively extracts readable text from nested Maps/Lists (e.g. `extra_options`, `locations`).
+  static void _collectNestedText(dynamic value, List<String> out, {int depth = 0}) {
+    if (value == null || depth > 3) return;
+    if (value is String) {
+      final s = value.trim();
+      if (s.isEmpty || s.length > 2000) return;
+      if (s.startsWith('rtdb://') ||
+          s.startsWith('firestore://') ||
+          s.startsWith('data:image/') ||
+          s.startsWith('/9j/')) {
+        return;
+      }
+      out.add(s);
+    } else if (value is num) {
+      out.add(value.toString());
+    } else if (value is List) {
+      for (final elem in value) {
+        _collectNestedText(elem, out, depth: depth + 1);
+      }
+    } else if (value is Map) {
+      value.forEach((k, v) {
+        final ks = k.toString().trim();
+        if (_nonSearchableKeys.contains(ks)) return;
+        if (ks.isNotEmpty && ks.length <= 40 && !ks.startsWith('_')) {
+          // Include meaningful option keys like "voltage", "color", "size"
+          if (v is! Map && v is! List) {
+            final vs = v?.toString().trim() ?? '';
+            if (vs.isNotEmpty && vs != '0' && vs != 'false') {
+              out.add(vs);
+            }
+          } else {
+            _collectNestedText(v, out, depth: depth + 1);
+          }
+        } else {
+          _collectNestedText(v, out, depth: depth + 1);
+        }
+      });
+    }
+  }
+
+  /// Builds the full-text inverted index & IDF table whenever the item list updates.
   void rebuild(List<Map<String, dynamic>> items) {
     final built = <IndexedInventoryItem>[];
     final categoryMap = <String, String>{};
+    _invertedIndex.clear();
+    _prefixBuckets.clear();
+    _vocabulary.clear();
+    _idf.clear();
 
-    for (final data in items) {
+    for (int i = 0; i < items.length; i++) {
+      final data = items[i];
       final key = (data['_key'] ?? data['timestamp'] ?? '').toString().trim();
       final name = (data['item_name'] ?? data['itemName'] ?? data['name'] ?? '')
           .toString()
@@ -120,6 +453,8 @@ class ItemSearchIndex {
               '')
           .toString()
           .trim();
+      final ccCode =
+          (data['cc_code'] ?? data['ccCode'] ?? '').toString().trim();
       final category = (data['category'] ??
               data['item_category'] ??
               data['itemCategory'] ??
@@ -129,6 +464,16 @@ class ItemSearchIndex {
           .trim();
       final subCategory =
           (data['sub_category'] ?? data['subCategory'] ?? '').toString().trim();
+      final description = (data['description'] ??
+              data['itemDescription'] ??
+              data['item_description'] ??
+              data['notes'] ??
+              '')
+          .toString()
+          .trim();
+      final location = (data['location'] ?? '').toString().trim();
+      final options =
+          (data['options'] ?? data['item_options'] ?? '').toString().trim();
       final price = (data['price'] ??
               data['itemRetailPrice'] ??
               data['item_price'] ??
@@ -147,23 +492,96 @@ class ItemSearchIndex {
         categoryMap.putIfAbsent(subCategory.toLowerCase(), () => subCategory);
       }
 
-      final fields = <String>[
-        if (name.isNotEmpty) name,
-        if (category.isNotEmpty) category,
-        if (subCategory.isNotEmpty) subCategory,
-        if (model.isNotEmpty) model,
-        if (sku.isNotEmpty) sku,
+      // Extract nested metadata text (locations array, extra_options map, option_1, option_2, uom, brand)
+      final metaParts = <String>[
+        if (location.isNotEmpty) location,
+        if (options.isNotEmpty) options,
+        if ((data['option_1'] ?? '').toString().trim().isNotEmpty)
+          data['option_1'].toString().trim(),
+        if ((data['option_2'] ?? '').toString().trim().isNotEmpty)
+          data['option_2'].toString().trim(),
+        if ((data['uom'] ?? '').toString().trim().isNotEmpty)
+          data['uom'].toString().trim(),
+        if ((data['brand'] ?? '').toString().trim().isNotEmpty)
+          data['brand'].toString().trim(),
       ];
+      if (data['locations'] != null) {
+        _collectNestedText(data['locations'], metaParts);
+      }
+      if (data['extra_options'] != null) {
+        _collectNestedText(data['extra_options'], metaParts);
+      }
 
+      // Extract all remaining searchable text fields (including long descriptions up to 2000 chars)
+      final descParts = <String>[
+        if (description.isNotEmpty) description,
+      ];
       data.forEach((k, value) {
         if (_nonSearchableKeys.contains(k) || value == null) return;
-        final str = value.toString().trim();
-        if (str.isEmpty || str.length > 300) return;
-        if (str.startsWith('rtdb://') || str.startsWith('firestore://')) return;
-        fields.add(str);
+        if (k == 'locations' || k == 'extra_options') return;
+        if (value is String) {
+          final s = value.trim();
+          if (s.isEmpty || s.length > 2000) return;
+          if (s.startsWith('rtdb://') ||
+              s.startsWith('firestore://') ||
+              s.startsWith('data:image/') ||
+              s.startsWith('/9j/')) {
+            return;
+          }
+          descParts.add(s);
+        } else if (value is num) {
+          descParts.add(value.toString());
+        }
       });
 
-      final rawLower = fields.join(' ').toLowerCase();
+      final idText = '$sku $model $ccCode'.trim();
+      final catText = '$category $subCategory'.trim();
+      final metaText = metaParts.join(' ');
+      final descText = descParts.join(' ');
+
+      final nameOrder = <String>[];
+      final idTokens = _tokenizeField(idText);
+      final nameTokens = _tokenizeField(name, orderedOut: nameOrder);
+      final categoryTokens = _tokenizeField(catText);
+      final metaTokens = _tokenizeField(metaText);
+      final descTokens = _tokenizeField(descText);
+
+      // Also index separator-stripped SKU/Model/CC as tokens (e.g. "avhz5250bt")
+      final compactSku = sku.toLowerCase().replaceAll(_nonAlnum, '');
+      final compactModel = model.toLowerCase().replaceAll(_nonAlnum, '');
+      final compactCc = ccCode.toLowerCase().replaceAll(_nonAlnum, '');
+      if (compactSku.length >= 2) idTokens.add(compactSku);
+      if (compactModel.length >= 2) idTokens.add(compactModel);
+      if (compactCc.length >= 2) idTokens.add(compactCc);
+
+      final allTokens = <String>{
+        ...idTokens,
+        ...nameTokens,
+        ...categoryTokens,
+        ...metaTokens,
+        ...descTokens,
+      };
+
+      // Populate inverted index & 2-char prefix buckets
+      for (final tok in allTokens) {
+        (_invertedIndex[tok] ??= <int>{}).add(i);
+        _vocabulary.add(tok);
+        if (tok.length >= 2) {
+          (_prefixBuckets[tok.substring(0, 2)] ??= <String>{}).add(tok);
+        } else {
+          (_prefixBuckets[tok] ??= <String>{}).add(tok);
+        }
+      }
+
+      final rawCombined = [
+        if (name.isNotEmpty) name,
+        if (catText.isNotEmpty) catText,
+        if (idText.isNotEmpty) idText,
+        if (metaText.isNotEmpty) metaText,
+        if (descText.isNotEmpty) descText,
+      ].join(' ');
+
+      final rawLower = rawCombined.toLowerCase();
       final cleanText = rawLower.replaceAll(_nonAlnum, ' ');
       final compactAll = rawLower.replaceAll(_nonAlnum, '');
 
@@ -182,6 +600,9 @@ class ItemSearchIndex {
           model: model,
           category: category,
           subCategory: subCategory,
+          description: description,
+          location: location,
+          options: options,
           price: price,
           qty: qty,
           nameLower: nameLower,
@@ -189,16 +610,33 @@ class ItemSearchIndex {
           modelLower: modelLower,
           categoryLower: categoryLower,
           subCategoryLower: subCategoryLower,
+          descriptionLower: description.toLowerCase(),
+          locationLower: location.toLowerCase(),
+          optionsLower: options.toLowerCase(),
           rawLower: rawLower,
           cleanText: cleanText,
           compactAll: compactAll,
           compactName: nameLower.replaceAll(_nonAlnum, ''),
-          compactSku: skuLower.replaceAll(_nonAlnum, ''),
-          compactModel: modelLower.replaceAll(_nonAlnum, ''),
+          compactSku: compactSku,
+          compactModel: compactModel,
           compactCategory: categoryLower.replaceAll(_nonAlnum, ''),
           compactSubCategory: subCategoryLower.replaceAll(_nonAlnum, ''),
+          idTokens: idTokens,
+          nameTokens: nameTokens,
+          categoryTokens: categoryTokens,
+          metaTokens: metaTokens,
+          descTokens: descTokens,
+          nameTokenOrder: nameOrder,
         ),
       );
+    }
+
+    // Compute BM25-style IDF weights: rarer tokens carry higher relevance weight
+    final totalDocs = built.length;
+    if (totalDocs > 0) {
+      _invertedIndex.forEach((tok, posting) {
+        _idf[tok] = math.log((totalDocs + 1) / (posting.length + 1)) + 1.0;
+      });
     }
 
     _entries = built;
@@ -206,24 +644,24 @@ class ItemSearchIndex {
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
-  /// Returns top matching distinct Category / Sub-Category names for Google-style
-  /// category autocomplete rows.
+  /// Returns top matching distinct Category / Sub-Category names for autocomplete.
   List<String> getCategorySuggestions(String rawQuery, {int limit = 2}) {
     final query = rawQuery.trim().toLowerCase();
     if (query.isEmpty || _distinctCategories.isEmpty) return const [];
     final compactQuery = query.replaceAll(_nonAlnum, '');
+    final stemmedQuery = stemToken(query);
 
     final scored = <MapEntry<int, String>>[];
     for (final cat in _distinctCategories) {
       final lower = cat.toLowerCase();
       int score = 0;
-      if (lower == query) {
+      if (lower == query || stemToken(lower) == stemmedQuery) {
         score = 100;
-      } else if (lower.startsWith(query)) {
+      } else if (lower.startsWith(query) || lower.startsWith(stemmedQuery)) {
         score = 80;
-      } else if (lower.contains(' $query')) {
+      } else if (lower.contains(' $query') || lower.contains(' $stemmedQuery')) {
         score = 60;
-      } else if (lower.contains(query)) {
+      } else if (lower.contains(query) || lower.contains(stemmedQuery)) {
         score = 40;
       } else if (compactQuery.isNotEmpty &&
           lower.replaceAll(_nonAlnum, '').contains(compactQuery)) {
@@ -243,83 +681,111 @@ class ItemSearchIndex {
     return scored.take(limit).map((e) => e.value).toList();
   }
 
-  /// Fast Google-style autocomplete suggestions across Item Name, Category,
-  /// Sub-Category, Model Number, and SKU (text-only, ranked by relevance).
+  /// Fast full-text autocomplete suggestions ranked by relevance (<2ms).
   List<IndexedInventoryItem> getSuggestions(String rawQuery, {int limit = 8}) {
     final query = rawQuery.trim().toLowerCase();
     if (query.isEmpty || _entries.isEmpty) return const [];
 
+    // Fast path for very short queries like "s" or "s-" so low-end phones stay 60fps
+    // instead of scoring thousands of single-letter posting-list matches.
     final compactQuery = query.replaceAll(_nonAlnum, '');
-    final words = query
-        .replaceAll(_nonAlnum, ' ')
-        .split(_multiSpace)
-        .where((w) => w.isNotEmpty)
-        .toList();
-
-    if (compactQuery.isEmpty && words.isEmpty) return const [];
-
-    final scored = <MapEntry<int, IndexedInventoryItem>>[];
-
-    for (final entry in _entries) {
-      final score = _scoreEntry(entry, query, compactQuery, words);
-      if (score > 0) {
-        scored.add(MapEntry(score, entry));
+    if (compactQuery.length <= 1) {
+      final result = <IndexedInventoryItem>[];
+      final secondary = <IndexedInventoryItem>[];
+      final seenKeys = <String>{};
+      for (final entry in _entries) {
+        final dedupeKey = entry.key.isNotEmpty
+            ? entry.key
+            : '${entry.nameLower}|${entry.skuLower}';
+        if (entry.modelLower.startsWith(query) ||
+            entry.skuLower.startsWith(query) ||
+            entry.nameLower.startsWith(query)) {
+          if (seenKeys.add(dedupeKey)) {
+            result.add(entry);
+            if (result.length >= limit) return result;
+          }
+        } else if (secondary.length < limit &&
+            (entry.modelLower.contains(query) ||
+                entry.skuLower.contains(query) ||
+                entry.nameLower.startsWith(compactQuery))) {
+          if (seenKeys.add(dedupeKey)) {
+            secondary.add(entry);
+          }
+        }
       }
+      result.addAll(secondary.take(limit - result.length));
+      return result;
     }
 
-    if (scored.isEmpty) return const [];
-
-    scored.sort((a, b) {
-      final cmp = b.key.compareTo(a.key);
-      if (cmp != 0) return cmp;
-      return a.value.nameLower.compareTo(b.value.nameLower);
-    });
+    final ranked = _executeRankedSearch(query, allowPartialFallback: false);
+    if (ranked.entries.isEmpty) return const [];
 
     final result = <IndexedInventoryItem>[];
     final seenKeys = <String>{};
-    for (final s in scored) {
-      final dedupeKey = s.value.key.isNotEmpty
-          ? s.value.key
-          : '${s.value.nameLower}|${s.value.skuLower}';
+    for (final entry in ranked.entries) {
+      final dedupeKey = entry.key.isNotEmpty
+          ? entry.key
+          : '${entry.nameLower}|${entry.skuLower}';
       if (seenKeys.add(dedupeKey)) {
-        result.add(s.value);
+        result.add(entry);
         if (result.length >= limit) break;
       }
     }
     return result;
   }
 
-  /// Full search executed ONLY when the user submits (Enter / Search / Suggestion tap).
-  /// Searches across Item Name, Category, Sub-Category, Model Number, SKU, and all
-  /// other text fields, with automatic typo correction fallback.
+  /// Full-Text Search with inverted index, stemming, weighted relevance ranking,
+  /// multi-word per-token fuzzy typo correction, and partial-match fallback.
   ItemSearchResult search(
     String rawQuery, {
     bool allowTypoCorrection = true,
+    bool allowPartialFallback = true,
     String? prioritizeKey,
     int? maxResults,
   }) {
     final query = rawQuery.trim().toLowerCase();
-    if (query.isEmpty) {
+    if (query.isEmpty || _entries.isEmpty) {
       return const ItemSearchResult(items: []);
     }
 
-    var matches = _matchEntries(query);
+    // 1. Primary Full-Text AND search (exact + stem + prefix + compact)
+    var ranked = _executeRankedSearch(query, allowPartialFallback: false);
     String? typoSuggestion;
     bool isTypoCorrected = false;
+    bool isPartialMatch = false;
 
-    if (matches.isEmpty && allowTypoCorrection && query.length >= 3) {
-      final corrected = _findTypoCorrection(query);
-      if (corrected != null) {
-        final typoMatches = _matchEntries(corrected);
-        if (typoMatches.isNotEmpty) {
-          matches = typoMatches;
+    // 2. Per-word Fuzzy Typo Correction (works for BOTH single-word & multi-word queries!)
+    if (ranked.entries.isEmpty && allowTypoCorrection && query.length >= 3) {
+      final corrected = _findMultiWordTypoCorrection(query);
+      if (corrected != null && corrected != query) {
+        final typoRanked =
+            _executeRankedSearch(corrected, allowPartialFallback: false);
+        if (typoRanked.entries.isNotEmpty) {
+          ranked = typoRanked;
           typoSuggestion = corrected;
           isTypoCorrected = true;
         }
       }
     }
 
-    if (prioritizeKey != null && prioritizeKey.isNotEmpty && matches.length > 1) {
+    // 3. Partial-Match Fallback (OR-mode ranked by matched word count) for multi-word queries
+    if (ranked.entries.isEmpty && allowPartialFallback) {
+      final effectiveQuery = typoSuggestion ?? query;
+      final partialRanked = _executeRankedSearch(
+        effectiveQuery,
+        allowPartialFallback: true,
+      );
+      if (partialRanked.entries.isNotEmpty) {
+        ranked = partialRanked;
+        isPartialMatch = true;
+      }
+    }
+
+    final matches = List<IndexedInventoryItem>.from(ranked.entries);
+
+    if (prioritizeKey != null &&
+        prioritizeKey.isNotEmpty &&
+        matches.length > 1) {
       final idx = matches.indexWhere((e) => e.key == prioritizeKey);
       if (idx > 0) {
         final chosen = matches.removeAt(idx);
@@ -335,193 +801,456 @@ class ItemSearchIndex {
       items: items,
       typoSuggestion: typoSuggestion,
       isTypoCorrected: isTypoCorrected,
+      isPartialMatch: isPartialMatch,
+      matchedTokens: ranked.matchedTokens,
     );
   }
 
-  List<IndexedInventoryItem> _matchEntries(String query) {
+  /// Finds all document indices matching a single query token via the inverted
+  /// index (exact token, stemmed token, or prefix token in the 2-char bucket).
+  Set<int> _lookupTokenCandidates(String token) {
+    final result = <int>{};
+    final stem = stemToken(token);
+
+    final exact = _invertedIndex[token];
+    if (exact != null) result.addAll(exact);
+
+    if (stem != token) {
+      final stemmedPosting = _invertedIndex[stem];
+      if (stemmedPosting != null) result.addAll(stemmedPosting);
+    }
+
+    // Prefix expansion using 2-char prefix bucket (fast O(bucket))
+    if (token.length >= 2) {
+      final bucket = _prefixBuckets[token.substring(0, 2)];
+      if (bucket != null) {
+        for (final vocabTok in bucket) {
+          if (vocabTok.startsWith(token) ||
+              (stem.length >= 3 && vocabTok.startsWith(stem))) {
+            final posting = _invertedIndex[vocabTok];
+            if (posting != null) result.addAll(posting);
+          }
+        }
+      }
+    } else if (token.length == 1) {
+      final single = _prefixBuckets[token];
+      if (single != null) {
+        for (final vocabTok in single) {
+          final posting = _invertedIndex[vocabTok];
+          if (posting != null) result.addAll(posting);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  _RankedSearchOutput _executeRankedSearch(
+    String query, {
+    required bool allowPartialFallback,
+  }) {
     final compactQuery = query.replaceAll(_nonAlnum, '');
-    final words = query
-        .replaceAll(_nonAlnum, ' ')
-        .split(_multiSpace)
+    final rawWords = query
+        .split(_nonAlnumSplit)
         .where((w) => w.isNotEmpty)
         .toList();
 
-    if (compactQuery.isEmpty && words.isEmpty) return const [];
+    if (compactQuery.isEmpty && rawWords.isEmpty) {
+      return const _RankedSearchOutput(entries: [], matchedTokens: []);
+    }
 
-    final scored = <MapEntry<int, IndexedInventoryItem>>[];
-    for (final entry in _entries) {
-      final score = _scoreEntry(entry, query, compactQuery, words);
+    // 1. Gather per-token candidate posting lists from inverted index
+    final perTokenCandidates = <Set<int>>[];
+    for (final w in rawWords) {
+      perTokenCandidates.add(_lookupTokenCandidates(w));
+    }
+
+    Set<int> candidateIndices = <int>{};
+
+    if (!allowPartialFallback) {
+      // AND-intersection across all query tokens (smallest posting list first for speed)
+      if (perTokenCandidates.isNotEmpty &&
+          perTokenCandidates.every((s) => s.isNotEmpty)) {
+        final ordered = List<Set<int>>.from(perTokenCandidates)
+          ..sort((a, b) => a.length.compareTo(b.length));
+        candidateIndices = Set<int>.from(ordered.first);
+        for (int i = 1; i < ordered.length && candidateIndices.isNotEmpty; i++) {
+          candidateIndices = candidateIndices.intersection(ordered[i]);
+        }
+      }
+
+      // Also include separator-stripped / substring matches for SKU/Model codes
+      // (e.g. searching "5250bt" or "avhz5250" mid-code)
+      if (compactQuery.length >= 2) {
+        final compactPosting = _invertedIndex[compactQuery];
+        if (compactPosting != null) {
+          candidateIndices.addAll(compactPosting);
+        }
+        // If inverted index had few/no hits, allow substring fallback across compact SKU/Model/Name
+        if (candidateIndices.length < 15) {
+          for (int i = 0; i < _entries.length; i++) {
+            final e = _entries[i];
+            if (e.compactSku.contains(compactQuery) ||
+                e.compactModel.contains(compactQuery) ||
+                e.compactName.contains(compactQuery) ||
+                (rawWords.length == 1 && e.rawLower.contains(query))) {
+              candidateIndices.add(i);
+            }
+          }
+        }
+      }
+    } else {
+      // Partial-match fallback (OR union for multi-word queries)
+      if (rawWords.length < 2) {
+        return const _RankedSearchOutput(entries: [], matchedTokens: []);
+      }
+      for (final s in perTokenCandidates) {
+        candidateIndices.addAll(s);
+      }
+    }
+
+    if (candidateIndices.isEmpty) {
+      return const _RankedSearchOutput(entries: [], matchedTokens: []);
+    }
+
+    // Minimum matched tokens required in partial-match mode (at least half of query words, min 1)
+    final minPartialTokens =
+        allowPartialFallback ? math.max(1, (rawWords.length + 1) ~/ 2) : rawWords.length;
+
+    final scored = <MapEntry<double, IndexedInventoryItem>>[];
+    for (final idx in candidateIndices) {
+      final entry = _entries[idx];
+      final score = _scoreFullTextEntry(
+        entry,
+        query: query,
+        compactQuery: compactQuery,
+        words: rawWords,
+        allowPartial: allowPartialFallback,
+        minPartialTokens: minPartialTokens,
+      );
       if (score > 0) {
         scored.add(MapEntry(score, entry));
       }
     }
 
-    scored.sort((a, b) => b.key.compareTo(a.key));
-    return scored.map((e) => e.value).toList();
+    if (scored.isEmpty) {
+      return const _RankedSearchOutput(entries: [], matchedTokens: []);
+    }
+
+    scored.sort((a, b) {
+      final cmp = b.key.compareTo(a.key);
+      if (cmp != 0) return cmp;
+      return a.value.nameLower.compareTo(b.value.nameLower);
+    });
+
+    return _RankedSearchOutput(
+      entries: scored.map((e) => e.value).toList(),
+      matchedTokens: rawWords,
+    );
   }
 
-  int _scoreEntry(
-    IndexedInventoryItem entry,
-    String query,
-    String compactQuery,
-    List<String> words,
-  ) {
+  /// Weighted BM25-inspired full-text scorer with exact phrase, field priority,
+  /// IDF rarity weighting, stemming, and word-order proximity bonus.
+  double _scoreFullTextEntry(
+    IndexedInventoryItem entry, {
+    required String query,
+    required String compactQuery,
+    required List<String> words,
+    required bool allowPartial,
+    required int minPartialTokens,
+  }) {
     if (entry.rawLower.isEmpty) return 0;
 
-    // 1. Exact matches across Name, SKU, Model Number, Category, Sub-Category
+    double score = 0;
+
+    // 1. Exact full-field matches (highest priority)
     if (entry.skuLower == query ||
         entry.modelLower == query ||
         entry.nameLower == query) {
-      return 1000;
-    }
-    if (entry.categoryLower == query || entry.subCategoryLower == query) {
-      return 920;
-    }
-
-    // 2. Prefix matches across Name, SKU, Model Number, Category, Sub-Category
-    if (entry.nameLower.startsWith(query)) return 860;
-    if (entry.skuLower.startsWith(query) || entry.modelLower.startsWith(query)) {
-      return 840;
-    }
-    if (entry.categoryLower.startsWith(query) ||
-        entry.subCategoryLower.startsWith(query)) {
-      return 780;
+      score += 1200;
+    } else if (entry.categoryLower == query ||
+        entry.subCategoryLower == query) {
+      score += 950;
     }
 
-    // 3. Word-start matches
-    if (entry.nameLower.contains(' $query')) return 720;
-    if (entry.categoryLower.contains(' $query') ||
-        entry.subCategoryLower.contains(' $query')) {
-      return 680;
-    }
-
-    // 4. Direct substring matches across Name, SKU, Model Number, Category
-    if (entry.nameLower.contains(query)) return 640;
-    if (entry.skuLower.contains(query) || entry.modelLower.contains(query)) {
-      return 620;
-    }
-    if (entry.categoryLower.contains(query) ||
+    // 2. Prefix & exact phrase matches
+    if (entry.nameLower.startsWith(query)) {
+      score += 650;
+    } else if (entry.skuLower.startsWith(query) ||
+        entry.modelLower.startsWith(query)) {
+      score += 620;
+    } else if (entry.nameLower.contains(' $query')) {
+      score += 480;
+    } else if (entry.nameLower.contains(query)) {
+      score += 420;
+    } else if (entry.skuLower.contains(query) ||
+        entry.modelLower.contains(query)) {
+      score += 400;
+    } else if (entry.categoryLower.contains(query) ||
         entry.subCategoryLower.contains(query)) {
-      return 580;
+      score += 320;
+    } else if (entry.descriptionLower.contains(query)) {
+      score += 220;
+    } else if (entry.rawLower.contains(query)) {
+      score += 180;
     }
 
-    // 5. Separator-stripped matches (e.g. "AVH-Z5250BT" <-> "avhz5250bt", "VH-102" <-> "vh102")
-    if (compactQuery.isNotEmpty) {
-      if (entry.compactSku.contains(compactQuery) ||
+    // 3. Separator-stripped compact matches (e.g. "avhz5250bt" <-> "AVH-Z5250BT")
+    if (compactQuery.length >= 2) {
+      if (entry.compactSku == compactQuery ||
+          entry.compactModel == compactQuery) {
+        score += 900;
+      } else if (entry.compactSku.contains(compactQuery) ||
           entry.compactModel.contains(compactQuery)) {
-        return 540;
-      }
-      if (entry.compactName.contains(compactQuery)) {
-        return 520;
-      }
-      if (entry.compactCategory.contains(compactQuery) ||
+        score += 380;
+      } else if (entry.compactName.contains(compactQuery)) {
+        score += 340;
+      } else if (entry.compactCategory.contains(compactQuery) ||
           entry.compactSubCategory.contains(compactQuery)) {
-        return 500;
+        score += 260;
+      } else if (entry.compactAll.contains(compactQuery)) {
+        score += 160;
       }
     }
 
-    // 6. Direct substring anywhere in other fields (options, price, location, etc.)
-    if (entry.rawLower.contains(query)) return 400;
+    // 4. Per-token weighted IDF full-text scoring across all fields
+    int matchedTokenCount = 0;
+    double tokenScoreSum = 0;
 
-    if (compactQuery.isNotEmpty && entry.compactAll.contains(compactQuery)) {
-      return 350;
+    for (final w in words) {
+      final stem = stemToken(w);
+      final idf = _idf[w] ?? _idf[stem] ?? 1.5;
+
+      double bestTokenWeight = 0;
+
+      // Exact / stemmed token match per field (weighted by importance)
+      if (entry.idTokens.contains(w) || entry.idTokens.contains(stem)) {
+        bestTokenWeight = math.max(bestTokenWeight, 5.0);
+      }
+      if (entry.nameTokens.contains(w) || entry.nameTokens.contains(stem)) {
+        bestTokenWeight = math.max(bestTokenWeight, 4.2);
+      }
+      if (entry.categoryTokens.contains(w) ||
+          entry.categoryTokens.contains(stem)) {
+        bestTokenWeight = math.max(bestTokenWeight, 2.8);
+      }
+      if (entry.metaTokens.contains(w) || entry.metaTokens.contains(stem)) {
+        bestTokenWeight = math.max(bestTokenWeight, 2.0);
+      }
+      if (entry.descTokens.contains(w) || entry.descTokens.contains(stem)) {
+        bestTokenWeight = math.max(bestTokenWeight, 1.4);
+      }
+
+      // Prefix token match fallback if not exact
+      if (bestTokenWeight == 0 && w.length >= 2) {
+        if (_anyStartsWith(entry.idTokens, w, stem)) {
+          bestTokenWeight = 4.0;
+        } else if (_anyStartsWith(entry.nameTokens, w, stem)) {
+          bestTokenWeight = 3.4;
+        } else if (_anyStartsWith(entry.categoryTokens, w, stem)) {
+          bestTokenWeight = 2.2;
+        } else if (_anyStartsWith(entry.metaTokens, w, stem)) {
+          bestTokenWeight = 1.6;
+        } else if (_anyStartsWith(entry.descTokens, w, stem)) {
+          bestTokenWeight = 1.1;
+        } else if (entry.compactAll.contains(w) || entry.cleanText.contains(w)) {
+          bestTokenWeight = 0.9;
+        }
+      }
+
+      if (bestTokenWeight > 0) {
+        matchedTokenCount++;
+        tokenScoreSum += bestTokenWeight * idf * 25.0;
+      }
     }
 
-    // 7. Multi-word token match (e.g. "pioneer speaker", "battery 12v")
-    if (words.isNotEmpty &&
-        words.every(
-          (w) => entry.cleanText.contains(w) || entry.compactAll.contains(w),
-        )) {
-      return 300;
+    // Enforce AND semantics in strict mode (unless compact code matched directly)
+    if (!allowPartial) {
+      final hasCompactHit = compactQuery.length >= 2 &&
+          (entry.compactSku.contains(compactQuery) ||
+              entry.compactModel.contains(compactQuery) ||
+              entry.compactName.contains(compactQuery) ||
+              entry.compactAll.contains(compactQuery));
+      if (matchedTokenCount < words.length && !hasCompactHit) {
+        return 0;
+      }
+    } else {
+      if (matchedTokenCount < minPartialTokens) {
+        return 0;
+      }
+      // Reward higher coverage ratio strongly in partial-match mode
+      tokenScoreSum += (matchedTokenCount / words.length) * 200.0;
     }
 
-    return 0;
+    score += tokenScoreSum;
+
+    // 5. Word-order proximity bonus in item name for multi-word queries
+    if (words.length >= 2 && entry.nameTokenOrder.length >= 2) {
+      int lastPos = -1;
+      int orderedMatches = 0;
+      for (final w in words) {
+        final stem = stemToken(w);
+        final pos = entry.nameTokenOrder.indexWhere(
+          (nt) =>
+              nt == w ||
+              stemToken(nt) == stem ||
+              (w.length >= 2 && nt.startsWith(w)),
+          lastPos + 1,
+        );
+        if (pos != -1) {
+          orderedMatches++;
+          lastPos = pos;
+        }
+      }
+      if (orderedMatches == words.length) {
+        score += 120;
+      } else if (orderedMatches >= 2) {
+        score += orderedMatches * 30.0;
+      }
+    }
+
+    return score;
   }
 
-  bool _hasAnyMatch(String query) {
-    final compactQuery = query.replaceAll(_nonAlnum, '');
-    final words = query
-        .replaceAll(_nonAlnum, ' ')
-        .split(_multiSpace)
-        .where((w) => w.isNotEmpty)
-        .toList();
-    if (compactQuery.isEmpty && words.isEmpty) return false;
-    for (final entry in _entries) {
-      if (_scoreEntry(entry, query, compactQuery, words) > 0) {
+  static bool _anyStartsWith(Set<String> tokens, String w, String stem) {
+    final checkStem = stem != w && stem.length >= 3;
+    for (final t in tokens) {
+      if (t.startsWith(w) || (checkStem && t.startsWith(stem))) {
         return true;
       }
     }
     return false;
   }
 
-  String? _findTypoCorrection(String q) {
-    if (q.length < 3) return null;
+  /// Multi-word per-token fuzzy typo correction using Damerau-Levenshtein
+  /// distance (handles swapped adjacent letters like "capactior" -> "capacitor"
+  /// as well as substitutions/insertions/deletions across multi-word queries).
+  String? _findMultiWordTypoCorrection(String query) {
+    final words = query
+        .split(_nonAlnumSplit)
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (words.isEmpty) return null;
 
-    // 1. Direct visual/keyboard substitution (l <-> i, 0 <-> o)
-    final substitutions = <String>[];
-    if (q.contains('l')) substitutions.add(q.replaceAll('l', 'i'));
-    if (q.contains('i')) substitutions.add(q.replaceAll('i', 'l'));
-    if (q.contains('0')) substitutions.add(q.replaceAll('0', 'o'));
-    if (q.contains('o')) substitutions.add(q.replaceAll('o', '0'));
+    bool anyCorrected = false;
+    final correctedWords = <String>[];
 
-    for (final sub in substitutions) {
-      if (_hasAnyMatch(sub)) return sub;
-    }
+    for (final w in words) {
+      // Keep words that already have matches in the inverted index
+      if (_lookupTokenCandidates(w).isNotEmpty) {
+        correctedWords.add(w);
+        continue;
+      }
 
-    // 2. Levenshtein edit distance <= 1 from Item Name, Category, Sub-Category, Model, SKU
-    final candidateWords = <String>{};
-    for (final entry in _entries) {
-      final combined =
-          '${entry.nameLower} ${entry.categoryLower} ${entry.subCategoryLower} ${entry.modelLower} ${entry.skuLower}';
-      for (final w in combined.split(_nonAlnumSplit)) {
-        if (w.length >= 3 && (w.length - q.length).abs() <= 1) {
-          candidateWords.add(w);
-        }
+      final fixed = _findSingleTokenCorrection(w);
+      if (fixed != null && fixed != w) {
+        correctedWords.add(fixed);
+        anyCorrected = true;
+      } else {
+        correctedWords.add(w);
       }
     }
 
-    String? bestCandidate;
-    int minDistance = 999;
-    for (final cw in candidateWords) {
-      final dist = _levenshteinDistance(q, cw);
-      if (dist <= 1 && dist < minDistance) {
-        if (_hasAnyMatch(cw)) {
-          minDistance = dist;
-          bestCandidate = cw;
-        }
-      }
-    }
-
-    return bestCandidate;
+    if (!anyCorrected) return null;
+    return correctedWords.join(' ');
   }
 
-  int _levenshteinDistance(String a, String b) {
-    if (a == b) return 0;
-    if (a.isEmpty) return b.length;
-    if (b.isEmpty) return a.length;
+  String? _findSingleTokenCorrection(String token) {
+    if (token.length < 3) return null;
 
-    final prev = List<int>.generate(b.length + 1, (i) => i);
-    final curr = List<int>.filled(b.length + 1, 0);
+    // 1. Direct visual/keyboard substitutions (l <-> i, 0 <-> o)
+    final substitutions = <String>[];
+    if (token.contains('l')) substitutions.add(token.replaceAll('l', 'i'));
+    if (token.contains('i')) substitutions.add(token.replaceAll('i', 'l'));
+    if (token.contains('0')) substitutions.add(token.replaceAll('0', 'o'));
+    if (token.contains('o')) substitutions.add(token.replaceAll('o', '0'));
 
-    for (int i = 0; i < a.length; i++) {
-      curr[0] = i + 1;
-      for (int j = 0; j < b.length; j++) {
-        final cost = (a.codeUnitAt(i) == b.codeUnitAt(j)) ? 0 : 1;
-        final v1 = curr[j] + 1;
-        final v2 = prev[j + 1] + 1;
-        final v3 = prev[j] + cost;
-        curr[j + 1] = v1 < v2 ? (v1 < v3 ? v1 : v3) : (v2 < v3 ? v2 : v3);
-      }
-      for (int j = 0; j <= b.length; j++) {
-        prev[j] = curr[j];
+    for (final sub in substitutions) {
+      if (_lookupTokenCandidates(sub).isNotEmpty) return sub;
+    }
+
+    // 2. Damerau-Levenshtein fuzzy lookup against indexed vocabulary
+    // Allow distance 1 for length 3..6, distance 2 for length >= 7
+    final maxDist = token.length >= 7 ? 2 : 1;
+    final firstChar = token.codeUnitAt(0);
+    final secondChar = token.codeUnitAt(1);
+
+    String? bestWord;
+    int bestDist = maxDist + 1;
+    int bestFreq = -1;
+
+    for (final vocabWord in _vocabulary) {
+      if (vocabWord.length < 3) continue;
+      if ((vocabWord.length - token.length).abs() > maxDist) continue;
+      // Fast filter: at least first or second char matches (or swapped first two chars)
+      final v0 = vocabWord.codeUnitAt(0);
+      final v1 = vocabWord.codeUnitAt(1);
+      if (v0 != firstChar && v0 != secondChar && v1 != firstChar) continue;
+
+      final dist = _damerauLevenshtein(token, vocabWord, maxDist);
+      if (dist <= maxDist) {
+        final freq = _invertedIndex[vocabWord]?.length ?? 0;
+        if (dist < bestDist || (dist == bestDist && freq > bestFreq)) {
+          bestDist = dist;
+          bestFreq = freq;
+          bestWord = vocabWord;
+        }
       }
     }
-    return curr[b.length];
+
+    return bestWord;
+  }
+
+  /// Optimal String Alignment (Damerau-Levenshtein) distance with early-exit bound.
+  int _damerauLevenshtein(String a, String b, int maxDist) {
+    final lenA = a.length;
+    final lenB = b.length;
+    if ((lenA - lenB).abs() > maxDist) return maxDist + 1;
+    if (a == b) return 0;
+
+    final d = List.generate(lenA + 1, (_) => List<int>.filled(lenB + 1, 0));
+    for (int i = 0; i <= lenA; i++) {
+      d[i][0] = i;
+    }
+    for (int j = 0; j <= lenB; j++) {
+      d[0][j] = j;
+    }
+
+    for (int i = 1; i <= lenA; i++) {
+      int rowMin = maxDist + 1;
+      for (int j = 1; j <= lenB; j++) {
+        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+        int val = math.min(
+          math.min(d[i - 1][j] + 1, d[i][j - 1] + 1),
+          d[i - 1][j - 1] + cost,
+        );
+        if (i > 1 &&
+            j > 1 &&
+            a.codeUnitAt(i - 1) == b.codeUnitAt(j - 2) &&
+            a.codeUnitAt(i - 2) == b.codeUnitAt(j - 1)) {
+          val = math.min(val, d[i - 2][j - 2] + 1);
+        }
+        d[i][j] = val;
+        if (val < rowMin) rowMin = val;
+      }
+      if (rowMin > maxDist) return maxDist + 1;
+    }
+    return d[lenA][lenB];
   }
 }
 
+class _RankedSearchOutput {
+  final List<IndexedInventoryItem> entries;
+  final List<String> matchedTokens;
+
+  const _RankedSearchOutput({
+    required this.entries,
+    required this.matchedTokens,
+  });
+}
+
 /// Reusable Google-style lightweight text autocomplete suggestions list.
-/// Shows matching Category rows + Item rows (with Name, SKU, Model, Category)
+/// Shows matching Category rows + Item rows (with multi-word full-text highlighting)
 /// and renders zero images so typing stays 60fps smooth on mobile.
 class GoogleStyleSuggestionsList extends StatelessWidget {
   final String query;
@@ -544,34 +1273,6 @@ class GoogleStyleSuggestionsList extends StatelessWidget {
     this.onCategoryTap,
     required this.onSubmitQuery,
   });
-
-  List<TextSpan> _buildHighlightedSpans(
-    String text,
-    String query, {
-    Color highlightColor = Colors.black,
-  }) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) {
-      return [TextSpan(text: text)];
-    }
-    final lower = text.toLowerCase();
-    final idx = lower.indexOf(q);
-    if (idx == -1) {
-      return [TextSpan(text: text)];
-    }
-    return [
-      if (idx > 0) TextSpan(text: text.substring(0, idx)),
-      TextSpan(
-        text: text.substring(idx, idx + q.length),
-        style: TextStyle(
-          fontWeight: FontWeight.bold,
-          color: highlightColor,
-        ),
-      ),
-      if (idx + q.length < text.length)
-        TextSpan(text: text.substring(idx + q.length)),
-    ];
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -622,7 +1323,10 @@ class GoogleStyleSuggestionsList extends StatelessWidget {
                             fontSize: 14.5,
                             color: Colors.grey.shade800,
                           ),
-                          children: _buildHighlightedSpans(cat, trimmed),
+                          children: ItemSearchHighlighter.buildHighlightedSpans(
+                            cat,
+                            trimmed,
+                          ),
                         ),
                       ),
                     ),
@@ -683,7 +1387,7 @@ class GoogleStyleSuggestionsList extends StatelessWidget {
                             color: Colors.blue.shade800,
                           ),
                           children: [
-                            const TextSpan(text: 'Search for '),
+                            const TextSpan(text: 'Full-text search for '),
                             TextSpan(
                               text: '"$trimmed"',
                               style:
@@ -710,6 +1414,7 @@ class GoogleStyleSuggestionsList extends StatelessWidget {
             if (entry.sku.isNotEmpty) 'SKU: ${entry.sku}',
             if (entry.model.isNotEmpty) 'Model: ${entry.model}',
             if (entry.category.isNotEmpty) entry.category,
+            if (entry.location.isNotEmpty) 'Loc: ${entry.location}',
             if (showStockQty)
               'Stock: ${entry.qty}'
             else if (entry.price.isNotEmpty)
@@ -743,7 +1448,8 @@ class GoogleStyleSuggestionsList extends StatelessWidget {
                               color: Colors.grey.shade800,
                               fontWeight: FontWeight.w400,
                             ),
-                            children: _buildHighlightedSpans(
+                            children:
+                                ItemSearchHighlighter.buildHighlightedSpans(
                               entry.displayTitle,
                               trimmed,
                             ),
@@ -759,7 +1465,8 @@ class GoogleStyleSuggestionsList extends StatelessWidget {
                                 fontSize: 12,
                                 color: Colors.grey.shade600,
                               ),
-                              children: _buildHighlightedSpans(
+                              children:
+                                  ItemSearchHighlighter.buildHighlightedSpans(
                                 subtitleText,
                                 trimmed,
                                 highlightColor: Colors.blue.shade900,

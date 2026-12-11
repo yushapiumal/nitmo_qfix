@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -20,6 +21,29 @@ import 'package:qfix_nitmo_new/screens/stockInOutScreen/stockInOutScreen.dart';
 import 'package:flutter/services.dart';
 import 'package:localstorage/localstorage.dart';
 
+/// Decodes an RTDB JSON chunk off the main UI thread to prevent ANR on low-end phones.
+List<Map<String, dynamic>> _decodeRtdbChunkIsolate(String rawBody) {
+  final decoded = jsonDecode(rawBody);
+  if (decoded is! Map || decoded.isEmpty) return const [];
+  final sortedKeys = decoded.keys.map((e) => e.toString()).toList()..sort();
+  final items = <Map<String, dynamic>>[];
+  for (final k in sortedKeys) {
+    final v = decoded[k];
+    if (v is Map) {
+      final item = Map<String, dynamic>.from(v);
+      item['_key'] = k;
+      item['photo_url'] = (item['photo_url'] ?? '').toString();
+      items.add(item);
+    }
+  }
+  return items;
+}
+
+/// Builds the full-text inverted index off the main UI thread via `compute()`.
+ItemSearchIndex _buildSearchIndexIsolate(List<Map<String, dynamic>> items) {
+  return ItemSearchIndex.buildFromItems(items);
+}
+
 class DashScreen extends StatefulWidget {
   static const String routeName = "/dash";
   const DashScreen({super.key});
@@ -35,13 +59,17 @@ class _DashScreenState extends State<DashScreen> {
   StreamSubscription<DatabaseEvent>? _firebaseSubscription;
   StreamSubscription<DatabaseEvent>? _firebaseChangedSubscription;
   Timer? _suggestionDebounce;
-  final ItemSearchIndex _searchIndex = ItemSearchIndex();
+  Timer? _realtimeFlushTimer;
+  final Map<String, Map<String, dynamic>> _pendingRealtimeItems = {};
+  int _indexBuildGen = 0;
+  ItemSearchIndex _searchIndex = ItemSearchIndex();
   List<Map<String, dynamic>> _items = [];
   List<IndexedInventoryItem> _suggestions = const [];
   List<String> _categorySuggestions = const [];
   List<Map<String, dynamic>> _searchResults = const [];
   String? _typoSuggestion;
   bool _isTypoCorrected = false;
+  bool _isPartialMatch = false;
   String _typingQuery = "";
   String _submittedQuery = "";
   bool _showSuggestions = false;
@@ -56,6 +84,7 @@ class _DashScreenState extends State<DashScreen> {
   final LocalStorage _localStorage = LocalStorage('qfix');
   String _currentUserName = "";
   int _todayUserItemCount = 0;
+  double _priceAddedPercentage = 0.0;
 
   @override
   void initState() {
@@ -196,9 +225,45 @@ class _DashScreenState extends State<DashScreen> {
     );
   }
 
+  static final RegExp _priceNumberRegex = RegExp(r'\d+(?:\.\d+)?');
+
+  double _parsePriceValue(dynamic raw) {
+    if (raw == null) return 0;
+    if (raw is num) return raw.isFinite ? raw.toDouble() : 0;
+    final noCommas = raw.toString().replaceAll(',', '');
+    final match = _priceNumberRegex.firstMatch(noCommas);
+    if (match == null) return 0;
+    return double.tryParse(match.group(0)!) ?? 0;
+  }
+
+  bool _itemHasPriceAdded(Map<String, dynamic> item) {
+    return _parsePriceValue(item['itemRetailPrice']) > 0 ||
+        _parsePriceValue(item['price']) > 0 ||
+        _parsePriceValue(item['item_price']) > 0 ||
+        _parsePriceValue(item['work_in_price']) > 0 ||
+        _parsePriceValue(item['priority_price']) > 0 ||
+        _parsePriceValue(item['technician_price']) > 0;
+  }
+
+  double _computePriceAddedPercentage() {
+    if (_items.isEmpty) return 0.0;
+    int pricedCount = 0;
+    for (final item in _items) {
+      if (_itemHasPriceAdded(item)) pricedCount++;
+    }
+    return (pricedCount / _items.length) * 100.0;
+  }
+
   void _calculateTodayUserCount() {
+    final nextPricePct = _computePriceAddedPercentage();
+
     if (_currentUserName.trim().isEmpty) {
-      if (mounted) setState(() => _todayUserItemCount = 0);
+      if (mounted) {
+        setState(() {
+          _todayUserItemCount = 0;
+          _priceAddedPercentage = nextPricePct;
+        });
+      }
       return;
     }
 
@@ -243,6 +308,7 @@ class _DashScreenState extends State<DashScreen> {
     if (mounted) {
       setState(() {
         _todayUserItemCount = count;
+        _priceAddedPercentage = nextPricePct;
       });
     }
   }
@@ -251,22 +317,21 @@ class _DashScreenState extends State<DashScreen> {
     _firebaseSubscription?.cancel();
     _firebaseSubscription = FirebaseDatabase.instance
         .ref('vijaya_holding/items')
-        .limitToFirst(25)
+        .limitToLast(25)
         .onChildAdded
         .listen((event) {
       if (event.snapshot.value is Map) {
         final item = Map<String, dynamic>.from(event.snapshot.value as Map);
-        item['_key'] = event.snapshot.key ?? item['_key'];
+        final key = (event.snapshot.key ?? item['_key'] ?? '').toString();
+        if (key.isEmpty) return;
+        item['_key'] = key;
         item['photo_url'] = (item['photo_url'] ?? '').toString();
-        final existingIdx = _items.indexWhere((e) => e['_key'] == item['_key']);
-        if (existingIdx == -1 && mounted) {
-          setState(() {
-            _items.insert(0, item);
-            _rebuildSearchIndex();
-          });
-          ItemsStorageHelper.instance.setItems(_items);
-          _calculateTodayUserCount();
-        }
+        _pendingRealtimeItems[key] = item;
+        _realtimeFlushTimer?.cancel();
+        _realtimeFlushTimer = Timer(
+          const Duration(milliseconds: 350),
+          _flushPendingRealtimeItems,
+        );
       }
     });
 
@@ -291,8 +356,8 @@ class _DashScreenState extends State<DashScreen> {
           if (existingIdx != -1) {
             setState(() {
               _items[existingIdx] = updatedItem;
-              _rebuildSearchIndex();
             });
+            _rebuildSearchIndex();
             ItemsStorageHelper.instance.setItems(_items);
           }
         }
@@ -300,9 +365,57 @@ class _DashScreenState extends State<DashScreen> {
     });
   }
 
+  void _flushPendingRealtimeItems() {
+    if (!mounted || _pendingRealtimeItems.isEmpty) return;
+    final batch = Map<String, Map<String, dynamic>>.from(_pendingRealtimeItems);
+    _pendingRealtimeItems.clear();
+
+    bool changed = false;
+    final Map<String, int> existingIndexByKey = {};
+    for (int i = 0; i < _items.length; i++) {
+      final k = (_items[i]['_key'] ?? '').toString();
+      if (k.isNotEmpty) existingIndexByKey[k] = i;
+    }
+
+    final toInsert = <Map<String, dynamic>>[];
+    batch.forEach((key, item) {
+      final idx = existingIndexByKey[key];
+      if (idx == null) {
+        toInsert.add(item);
+        changed = true;
+      } else {
+        _items[idx] = item;
+        changed = true;
+      }
+    });
+
+    if (!changed) return;
+
+    if (toInsert.isNotEmpty) {
+      toInsert.sort((a, b) {
+        final nA = num.tryParse(a['timestamp']?.toString() ?? '') ??
+            num.tryParse(a['created_at']?.toString() ?? '') ??
+            0;
+        final nB = num.tryParse(b['timestamp']?.toString() ?? '') ??
+            num.tryParse(b['created_at']?.toString() ?? '') ??
+            0;
+        return nB.compareTo(nA);
+      });
+      _items.insertAll(0, toInsert);
+    }
+
+    setState(() {
+      _isLoading = false;
+    });
+    _rebuildSearchIndex();
+    ItemsStorageHelper.instance.setItems(_items);
+    _calculateTodayUserCount();
+  }
+
   @override
   void dispose() {
     _suggestionDebounce?.cancel();
+    _realtimeFlushTimer?.cancel();
     _firebaseSubscription?.cancel();
     _firebaseChangedSubscription?.cancel();
     _searchController.dispose();
@@ -311,21 +424,39 @@ class _DashScreenState extends State<DashScreen> {
     super.dispose();
   }
 
-  /// Rebuilds the lightweight search index whenever `_items` changes and
-  /// refreshes active submitted results or open suggestions without lag.
+  /// Rebuilds the full-text search index off the main UI thread via `compute()`
+  /// so typing, scrolling, and startup never drop frames or trigger Android ANRs.
   void _rebuildSearchIndex() {
-    _searchIndex.rebuild(_items);
-    if (_submittedQuery.isNotEmpty) {
-      final res = _searchIndex.search(_submittedQuery);
-      _searchResults = res.items;
-      _typoSuggestion = res.typoSuggestion;
-      _isTypoCorrected = res.isTypoCorrected;
+    _priceAddedPercentage = _computePriceAddedPercentage();
+    final gen = ++_indexBuildGen;
+    final snapshot = List<Map<String, dynamic>>.from(_items);
+
+    if (snapshot.isEmpty) {
+      _searchIndex = ItemSearchIndex();
+      return;
     }
-    if (_showSuggestions && _typingQuery.trim().isNotEmpty) {
-      _suggestions = _searchIndex.getSuggestions(_typingQuery, limit: 8);
-      _categorySuggestions =
-          _searchIndex.getCategorySuggestions(_typingQuery, limit: 2);
-    }
+
+    compute(_buildSearchIndexIsolate, snapshot).then((builtIndex) {
+      if (!mounted || gen != _indexBuildGen) return;
+      _searchIndex = builtIndex;
+      if (_submittedQuery.isNotEmpty ||
+          (_showSuggestions && _typingQuery.trim().isNotEmpty)) {
+        setState(() {
+          if (_submittedQuery.isNotEmpty) {
+            final res = _searchIndex.search(_submittedQuery);
+            _searchResults = res.items;
+            _typoSuggestion = res.typoSuggestion;
+            _isTypoCorrected = res.isTypoCorrected;
+            _isPartialMatch = res.isPartialMatch;
+          }
+          if (_showSuggestions && _typingQuery.trim().isNotEmpty) {
+            _suggestions = _searchIndex.getSuggestions(_typingQuery, limit: 8);
+            _categorySuggestions =
+                _searchIndex.getCategorySuggestions(_typingQuery, limit: 2);
+          }
+        });
+      }
+    }).catchError((_) {});
   }
 
   /// Google-style typing handler:
@@ -344,6 +475,7 @@ class _DashScreenState extends State<DashScreen> {
         _searchResults = const [];
         _typoSuggestion = null;
         _isTypoCorrected = false;
+        _isPartialMatch = false;
         _showSuggestions = false;
       });
       return;
@@ -369,7 +501,7 @@ class _DashScreenState extends State<DashScreen> {
     });
   }
 
-  /// Runs the full search (cards + photos + typo correction) ONLY on submit.
+  /// Runs the full-text search (cards + photos + multi-word fuzzy correction) ONLY on submit.
   void _submitSearch(String rawQuery, {String? prioritizeKey}) {
     final trimmed = rawQuery.trim();
     _suggestionDebounce?.cancel();
@@ -390,6 +522,7 @@ class _DashScreenState extends State<DashScreen> {
     final res = _searchIndex.search(
       trimmed,
       allowTypoCorrection: true,
+      allowPartialFallback: true,
       prioritizeKey: prioritizeKey,
     );
 
@@ -400,6 +533,7 @@ class _DashScreenState extends State<DashScreen> {
       _searchResults = res.items;
       _typoSuggestion = res.typoSuggestion;
       _isTypoCorrected = res.isTypoCorrected;
+      _isPartialMatch = res.isPartialMatch;
     });
 
     if (trimmed.length >= 2 && _totalDbCount > _items.length) {
@@ -434,6 +568,7 @@ class _DashScreenState extends State<DashScreen> {
       _searchResults = const [];
       _typoSuggestion = null;
       _isTypoCorrected = false;
+      _isPartialMatch = false;
       _showSuggestions = false;
     });
   }
@@ -466,7 +601,7 @@ class _DashScreenState extends State<DashScreen> {
       final resp = await FirebaseAuthHelper.rtdbGet(
         '/vijaya_holding/items.json',
         queryParameters: const {'shallow': 'true'},
-        timeout: const Duration(seconds: 5),
+        timeout: const Duration(seconds: 12),
       );
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body);
@@ -532,100 +667,103 @@ class _DashScreenState extends State<DashScreen> {
         }
       }
 
-      // 1. Direct fast full fetch (all items in 1 request)
-      bool fullFetchDone = false;
-      try {
-        final respFull = await FirebaseAuthHelper.rtdbGet(
-          '/vijaya_holding/items.json',
-          timeout: const Duration(seconds: 30),
-        );
-        if (respFull.statusCode == 200) {
-          final decoded = jsonDecode(respFull.body);
-          if (decoded is Map && decoded.isNotEmpty) {
-            processData(decoded);
-            fullFetchDone = true;
-          }
-        }
-      } catch (e) {
-        print("Direct full fetch notice: $e");
-      }
+      // Fetch newest-first in lightweight 400-item chunks decoded off the main thread.
+      // Chunk 1 surfaces the newest items (~1s) immediately; remaining chunks stream quietly
+      // in the background and merge once at the end to prevent ANRs on low-end Android phones.
+      const int chunkSize = 400;
+      String? currentEndKey;
+      bool hasMore = true;
+      bool reachedEndOfDb = false;
+      int chunk = 0;
 
-      // 2. Fallback chunked fetch (400 items/chunk, 30s timeout, auto-retry on network blip)
-      if (!fullFetchDone) {
-        const int chunkSize = 400;
-        String? currentEndKey;
-        bool hasMore = true;
-        int chunk = 0;
+      while (hasMore && chunk < 40) {
+        chunk++;
+        bool chunkLoaded = false;
 
-        while (hasMore && chunk < 40) {
-          chunk++;
-          bool chunkLoaded = false;
+        for (int attempt = 1; attempt <= 2 && !chunkLoaded; attempt++) {
+          try {
+            final queryParams = <String, String>{
+              'orderBy': '"\$key"',
+              'limitToLast':
+                  currentEndKey == null ? '$chunkSize' : '${chunkSize + 1}',
+              if (currentEndKey != null) 'endAt': '"$currentEndKey"',
+            };
+            final resp = await FirebaseAuthHelper.rtdbGet(
+              '/vijaya_holding/items.json',
+              queryParameters: queryParams,
+              timeout: const Duration(seconds: 18),
+            );
+            if (resp.statusCode == 200) {
+              chunkLoaded = true;
+              final chunkItems =
+                  await compute(_decodeRtdbChunkIsolate, resp.body);
+              if (chunkItems.isNotEmpty) {
+                int newAdded = 0;
+                for (final item in chunkItems) {
+                  final k = (item['_key'] ?? '').toString();
+                  if (k.isNotEmpty && !collectedKeys.contains(k)) {
+                    collectedKeys.add(k);
+                    fbList.add(item);
+                    newAdded++;
+                  }
+                }
 
-          for (int attempt = 1; attempt <= 2 && !chunkLoaded; attempt++) {
-            try {
-              final queryParams = <String, String>{
-                'orderBy': '"\$key"',
-                'limitToLast':
-                    currentEndKey == null ? '$chunkSize' : '${chunkSize + 1}',
-                if (currentEndKey != null) 'endAt': '"$currentEndKey"',
-              };
-              final resp = await FirebaseAuthHelper.rtdbGet(
-                '/vijaya_holding/items.json',
-                queryParameters: queryParams,
-                timeout: const Duration(seconds: 30),
-              );
-              if (resp.statusCode == 200) {
-                chunkLoaded = true;
-                final decoded = jsonDecode(resp.body);
-                if (decoded is Map && decoded.isNotEmpty) {
-                  final sortedKeys = decoded.keys.map((e) => e.toString()).toList()..sort();
-                  int newAdded = 0;
+                currentEndKey = (chunkItems.first['_key'] ?? '').toString();
 
-                  for (final k in sortedKeys) {
-                    final v = decoded[k];
-                    if (v is Map && !collectedKeys.contains(k)) {
-                      collectedKeys.add(k);
-                      final item = Map<String, dynamic>.from(v);
-                      item['_key'] = k;
-                      item['photo_url'] = (item['photo_url'] ?? '').toString();
-                      fbList.add(item);
-                      newAdded++;
+                // Update UI immediately after chunk 1 so today's newest items are visible
+                // and searchable within ~1 second; remaining chunks merge cleanly once at the end.
+                if (chunk == 1 && mounted && fbList.isNotEmpty) {
+                  final mergedFirst = List<Map<String, dynamic>>.from(fbList);
+                  final seenFirst =
+                      fbList.map((e) => e['_key'].toString()).toSet();
+                  for (final local in _items) {
+                    final localKey =
+                        (local['_key'] ?? local['timestamp'] ?? '').toString();
+                    if (localKey.isNotEmpty && !seenFirst.contains(localKey)) {
+                      mergedFirst.add(local);
                     }
                   }
+                  mergedFirst.sort((a, b) {
+                    final nA = num.tryParse(a['timestamp']?.toString() ?? '') ??
+                        num.tryParse(a['created_at']?.toString() ?? '') ??
+                        0;
+                    final nB = num.tryParse(b['timestamp']?.toString() ?? '') ??
+                        num.tryParse(b['created_at']?.toString() ?? '') ??
+                        0;
+                    return nB.compareTo(nA);
+                  });
 
-                  currentEndKey = sortedKeys.first;
+                  setState(() {
+                    _items = mergedFirst;
+                    _isLoading = false;
+                  });
+                  _rebuildSearchIndex();
+                  ItemsStorageHelper.instance.setItems(_items);
+                  _calculateTodayUserCount();
+                }
 
-                  // Progressively update UI & cache after each 400-item chunk
-                  if (mounted && fbList.isNotEmpty) {
-                    setState(() {
-                      _items = List.from(fbList);
-                      _isLoading = false;
-                      _rebuildSearchIndex();
-                    });
-                    if (chunk == 1) {
-                      ItemsStorageHelper.instance.setItems(_items);
-                      SuggestionsHelper.instance.collectFromItems(_items);
-                    }
-                    _calculateTodayUserCount();
-                  }
-
-                  if (sortedKeys.length < chunkSize || newAdded == 0) {
-                    hasMore = false;
-                  }
-                } else {
+                if (chunkItems.length < chunkSize || newAdded == 0) {
                   hasMore = false;
+                  reachedEndOfDb = true;
+                } else {
+                  // Yield a frame so typing & scrolling stay smooth while remaining chunks load
+                  await Future<void>.delayed(Duration.zero);
                 }
               } else {
-                chunkLoaded = true;
                 hasMore = false;
+                reachedEndOfDb = true;
               }
-            } catch (e) {
-              print("HTTP REST backwards chunk $chunk (attempt $attempt) notice: $e");
-              if (attempt == 2) {
-                hasMore = false;
-              } else {
-                await Future.delayed(const Duration(milliseconds: 600));
-              }
+            } else {
+              chunkLoaded = true;
+              hasMore = false;
+            }
+          } catch (e) {
+            print(
+                "HTTP REST backwards chunk $chunk (attempt $attempt) notice: $e");
+            if (attempt == 2) {
+              hasMore = false;
+            } else {
+              await Future.delayed(const Duration(milliseconds: 500));
             }
           }
         }
@@ -652,15 +790,17 @@ class _DashScreenState extends State<DashScreen> {
       if (fbList.isNotEmpty) {
         _oldestKey = fbList.first['_key']?.toString();
 
-        // Merge with existing local items
-        final Set<String> existingKeys =
-            fbList.map((e) => e['_key'].toString()).toSet();
+        // If all chunks reached the start of the DB, use the exact live Firebase snapshot
+        // so deleted items don't stay in stale mobile cache and skew counts/percentages.
         final List<Map<String, dynamic>> merged = List.from(fbList);
-
-        for (var local in _items) {
-          final key = local['_key'] ?? local['timestamp'].toString();
-          if (!existingKeys.contains(key)) {
-            merged.add(local);
+        if (!reachedEndOfDb) {
+          final Set<String> existingKeys =
+              fbList.map((e) => e['_key'].toString()).toSet();
+          for (var local in _items) {
+            final key = local['_key'] ?? local['timestamp'].toString();
+            if (!existingKeys.contains(key)) {
+              merged.add(local);
+            }
           }
         }
 
@@ -1800,11 +1940,38 @@ class _DashScreenState extends State<DashScreen> {
       backgroundColor: ColorsRes.backgroundColor,
       drawer: const CustomDrawer(),
       appBar: AppBar(
-        title: const Text(
-          "DASH",
-          style: TextStyle(
-            letterSpacing: 3,
-            fontWeight: FontWeight.bold,
+        titleSpacing: 0,
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  "${_priceAddedPercentage.toStringAsFixed(2)}%",
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.green.shade800,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Text(
+                "DASH",
+                style: TextStyle(
+                  letterSpacing: 3,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
           ),
         ),
         centerTitle: true,
@@ -1935,7 +2102,7 @@ class _DashScreenState extends State<DashScreen> {
                 onChanged: _onSearchChanged,
                 onSubmitted: _submitSearch,
                 decoration: InputDecoration(
-                  hintText: "Search Item Name, Category, Model No, SKU...",
+                  hintText: "Full-text search: name, SKU, model, category, desc...",
                   hintStyle: TextStyle(
                     color: _isSearchFocused
                         ? Colors.grey.shade500
@@ -2028,7 +2195,9 @@ class _DashScreenState extends State<DashScreen> {
             if (_submittedQuery.isNotEmpty)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                color: isTypoCorrected ? Colors.amber.shade50 : Colors.blue.shade50,
+                color: (isTypoCorrected || _isPartialMatch)
+                    ? Colors.amber.shade50
+                    : Colors.blue.shade50,
                 child: Row(
                   children: [
                     if (_isSearchingDb) ...[
@@ -2040,9 +2209,13 @@ class _DashScreenState extends State<DashScreen> {
                       const SizedBox(width: 8),
                     ] else ...[
                       Icon(
-                        isTypoCorrected ? Icons.spellcheck : Icons.search,
+                        isTypoCorrected
+                            ? Icons.spellcheck
+                            : (_isPartialMatch
+                                ? Icons.auto_awesome_outlined
+                                : Icons.search),
                         size: 16,
-                        color: isTypoCorrected
+                        color: (isTypoCorrected || _isPartialMatch)
                             ? Colors.amber.shade900
                             : Colors.blue.shade700,
                       ),
@@ -2053,14 +2226,15 @@ class _DashScreenState extends State<DashScreen> {
                         text: TextSpan(
                           style: TextStyle(
                             fontSize: 12,
-                            color: isTypoCorrected
+                            color: (isTypoCorrected || _isPartialMatch)
                                 ? Colors.brown.shade900
                                 : Colors.blue.shade800,
                           ),
                           children: [
                             TextSpan(
-                              text:
-                                  "Found ${displayed.length} item${displayed.length == 1 ? '' : 's'} for ",
+                              text: _isPartialMatch
+                                  ? "Closest ${displayed.length} match${displayed.length == 1 ? '' : 'es'} for "
+                                  : "Found ${displayed.length} item${displayed.length == 1 ? '' : 's'} for ",
                             ),
                             TextSpan(
                               text:
@@ -2128,16 +2302,19 @@ class _DashScreenState extends State<DashScreen> {
                     Icon(Icons.inventory_2_outlined,
                         size: 16, color: Colors.blueGrey.shade700),
                     const SizedBox(width: 8),
-                    Text(
-                      "Showing ${displayed.length}${_totalDbCount > 0 ? ' of $_totalDbCount items in DB' : ' items'}",
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.blueGrey.shade800,
+                    Expanded(
+                      child: Text(
+                        "Showing ${displayed.length}${_totalDbCount > 0 ? ' of $_totalDbCount items in DB' : ' items'}",
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.blueGrey.shade800,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    const Spacer(),
-                    if (_hasMore)
+                    if (_hasMore) ...[
+                      const SizedBox(width: 10),
                       GestureDetector(
                         onTap: _isLoadingMore ? null : _loadMoreItems,
                         child: Text(
@@ -2151,6 +2328,7 @@ class _DashScreenState extends State<DashScreen> {
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -2236,7 +2414,11 @@ class _DashScreenState extends State<DashScreen> {
                             final technicianPrice =
                                 (data['technician_price'] ?? '').toString();
                             final category = (data['category'] ?? '').toString();
-                            final model = (data['model'] ?? '').toString();
+                            final model = (data['model'] ??
+                                    data['itemModel'] ??
+                                    data['model_no'] ??
+                                    '')
+                                .toString();
                             final ccCode =
                                 (data['cc_code'] ?? data['ccCode'] ?? '')
                                     .toString();
@@ -2247,6 +2429,25 @@ class _DashScreenState extends State<DashScreen> {
                                 .toString();
                             final location = (data['location'] ?? '').toString();
                             final uom = (data['uom'] ?? '').toString();
+                            final description = (data['description'] ??
+                                    data['itemDescription'] ??
+                                    data['item_description'] ??
+                                    '')
+                                .toString()
+                                .trim();
+                            final activeHighlightQuery = isTypoCorrected &&
+                                    (typoSuggestion ?? '').isNotEmpty
+                                ? typoSuggestion!
+                                : _submittedQuery;
+                            final descMatchSnippet =
+                                activeHighlightQuery.isNotEmpty &&
+                                        description.isNotEmpty
+                                    ? ItemSearchHighlighter.extractMatchSnippet(
+                                        description,
+                                        activeHighlightQuery,
+                                        maxChars: 110,
+                                      )
+                                    : null;
                             final bool isPending =
                                 AdminApprovalHelper.isPending(data);
                             final String pendingComment =
@@ -2296,22 +2497,57 @@ class _DashScreenState extends State<DashScreen> {
                                                   const SizedBox(width: 6),
                                                 ],
                                                 Expanded(
-                                                  child: Text(
-                                                    name.isNotEmpty
-                                                        ? name
-                                                        : (sku.isNotEmpty
-                                                            ? sku
-                                                            : "Unnamed Item"),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      fontSize: 16,
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      color: Colors.black87,
-                                                    ),
-                                                  ),
+                                                  child: activeHighlightQuery
+                                                          .isNotEmpty
+                                                      ? RichText(
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          text: TextSpan(
+                                                            style:
+                                                                const TextStyle(
+                                                              fontSize: 16,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .bold,
+                                                              color: Colors
+                                                                  .black87,
+                                                            ),
+                                                            children: ItemSearchHighlighter
+                                                                .buildHighlightedSpans(
+                                                              name.isNotEmpty
+                                                                  ? name
+                                                                  : (sku.isNotEmpty
+                                                                      ? sku
+                                                                      : "Unnamed Item"),
+                                                              activeHighlightQuery,
+                                                              highlightColor:
+                                                                  Colors.blue
+                                                                      .shade900,
+                                                              highlightBackground:
+                                                                  Colors.amber
+                                                                      .shade100,
+                                                            ),
+                                                          ),
+                                                        )
+                                                      : Text(
+                                                          name.isNotEmpty
+                                                              ? name
+                                                              : (sku.isNotEmpty
+                                                                  ? sku
+                                                                  : "Unnamed Item"),
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style:
+                                                              const TextStyle(
+                                                            fontSize: 16,
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            color:
+                                                                Colors.black87,
+                                                          ),
+                                                        ),
                                                 ),
                                               ],
                                             ),
@@ -2363,6 +2599,29 @@ class _DashScreenState extends State<DashScreen> {
                                                       Colors.orange[900]!),
                                               ],
                                             ),
+                                            if (descMatchSnippet != null) ...[
+                                              const SizedBox(height: 5),
+                                              RichText(
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                text: TextSpan(
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: Colors.grey.shade700,
+                                                    fontStyle: FontStyle.italic,
+                                                  ),
+                                                  children: ItemSearchHighlighter
+                                                      .buildHighlightedSpans(
+                                                    descMatchSnippet,
+                                                    activeHighlightQuery,
+                                                    highlightColor:
+                                                        Colors.blue.shade900,
+                                                    highlightBackground:
+                                                        Colors.amber.shade100,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                             const SizedBox(height: 6),
                                             Row(
                                               children: [
