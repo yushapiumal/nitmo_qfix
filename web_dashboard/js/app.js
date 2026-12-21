@@ -402,30 +402,25 @@ async function loadOrBootstrapWebUserProfile(user) {
 
 function updatePendingUserBadges(pendingCount, managedCount) {
   const countBadge = document.getElementById('navUsersCount');
+  const mobCountBadge = document.getElementById('mobileNavUsersCount');
   if (countBadge) countBadge.textContent = String(managedCount);
+  if (mobCountBadge) mobCountBadge.textContent = String(managedCount);
 
-  const navPending = document.getElementById('navUsersPendingBadge');
-  const mobPending = document.getElementById('mobileNavUsersPendingBadge');
   const headerNotifBtn = document.getElementById('userRequestsNotifBtn');
   const headerNotifCount = document.getElementById('userRequestsNotifCount');
 
   const hasPending = pendingCount > 0;
-  if (navPending) {
-    navPending.textContent = String(pendingCount);
-    navPending.classList.toggle('hidden', !hasPending);
-  }
-  if (mobPending) {
-    mobPending.textContent = String(pendingCount);
-    mobPending.classList.toggle('hidden', !hasPending);
-  }
   if (headerNotifCount) {
-    headerNotifCount.textContent = String(pendingCount);
+    headerNotifCount.textContent = pendingCount > 99 ? '99+' : String(pendingCount);
     headerNotifCount.classList.toggle('hidden', !hasPending);
   }
   if (headerNotifBtn) {
-    headerNotifBtn.classList.toggle('text-amber-600', hasPending);
-    headerNotifBtn.classList.toggle('bg-amber-50', hasPending);
+    headerNotifBtn.classList.toggle('text-blue-700', hasPending);
+    headerNotifBtn.classList.toggle('bg-blue-50', hasPending);
     headerNotifBtn.classList.toggle('text-slate-500', !hasPending);
+    headerNotifBtn.title = hasPending
+      ? `${pendingCount} new user signup request${pendingCount === 1 ? '' : 's'}`
+      : 'User Signup Requests (0)';
   }
 }
 
@@ -882,46 +877,48 @@ function renderUserRequestsNotifList() {
     const reqTimeStr = u.requested_at ? new Date(u.requested_at).toLocaleString() : 'Just now';
 
     html += `
-      <div class="bg-white border border-blue-200 rounded-xl p-3.5 shadow-2xs space-y-3">
-        <div class="flex items-start gap-3">
-          <div class="w-10 h-10 rounded-full bg-blue-100 border border-blue-200 text-blue-800 font-bold text-xs flex items-center justify-center shrink-0">
-            ${escapeHtml(getUserInitials(u.username))}
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(u.username)}</span>
-              <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">Pending</span>
+      <div class="bg-white border border-blue-200 rounded-xl p-3.5 sm:p-4 shadow-2xs hover:border-blue-400 transition-colors">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-xl bg-blue-100 border border-blue-200 text-blue-800 font-bold text-xs flex items-center justify-center shrink-0">
+              ${escapeHtml(getUserInitials(u.username))}
             </div>
-            <div class="text-xs text-slate-600 truncate mt-0.5">${escapeHtml(u.email)}</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">Requested: ${escapeHtml(reqTimeStr)}</div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <h4 class="text-sm font-bold text-slate-900 leading-snug truncate">${escapeHtml(u.username)}</h4>
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                  <i data-lucide="clock" class="w-3 h-3"></i> Pending
+                </span>
+              </div>
+              <div class="text-xs text-slate-600 truncate mt-0.5">${escapeHtml(u.email)}</div>
+              <div class="text-[10px] text-slate-400 mt-1">Requested: ${escapeHtml(reqTimeStr)}</div>
+            </div>
           </div>
-        </div>
 
-        <div class="pt-2.5 border-t border-slate-100 space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <label for="${selectId}" class="text-[11px] font-bold text-slate-600">Assign Role:</label>
-            <select
-              id="${selectId}"
-              class="flex-1 max-w-[200px] px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="staff" selected>Staff</option>
-              <option value="stock_manager">Stock Manager</option>
-              <option value="admin">Admin</option>
-            </select>
-          </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2 shrink-0 sm:justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+            <div class="flex items-center gap-1.5">
+              <label for="${selectId}" class="text-[11px] font-bold text-slate-500">Role:</label>
+              <select
+                id="${selectId}"
+                class="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              >
+                <option value="staff" selected>Staff</option>
+                <option value="stock_manager">Stock Manager</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
             <button
               type="button"
               onclick="approvePendingUser('${safeUidAttr}', '${selectId}')"
-              class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors cursor-pointer"
             >
               <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
-              <span>Approve &amp; Add</span>
+              <span>Approve</span>
             </button>
             <button
               type="button"
               onclick="rejectPendingUser('${safeUidAttr}')"
-              class="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition-colors cursor-pointer"
             >
               <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
               <span>Reject</span>

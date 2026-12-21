@@ -302,7 +302,6 @@
               <i data-lucide="users" class="w-3.5 h-3.5"></i>
               <span>Users</span>
               <span id="navUsersCount" class="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-200/80 text-slate-700 font-bold">0</span>
-              <span id="navUsersPendingBadge" class="hidden text-[10px] px-1.5 py-0.5 rounded-full bg-red-600 text-white font-bold animate-pulse" title="Pending Signup Requests">0</span>
             </button>
           </div>
 
@@ -416,7 +415,7 @@
       >
         <i data-lucide="users" class="w-3.5 h-3.5"></i>
         <span>Users</span>
-        <span id="mobileNavUsersPendingBadge" class="hidden text-[10px] px-1.5 py-0.2 rounded-full bg-red-600 text-white font-bold">0</span>
+        <span id="mobileNavUsersCount" class="text-[10px] px-1.5 py-0.2 rounded-md bg-slate-200/80 text-slate-700 font-bold">0</span>
       </button>
     </div>
 
@@ -2789,22 +2788,22 @@
   </div>
 
   <!-- ========================================================================= -->
-  <!-- 4C. USER SIGNUP REQUESTS NOTIFICATION BAR (SLIDE-OVER PANEL - ADMIN ONLY) -->
+  <!-- 4C. USER SIGNUP REQUESTS MODAL (CENTERED - MATCHES BELL APPROVAL MODAL) -->
   <!-- ========================================================================= -->
-  <div id="userRequestsNotifModal" class="hidden fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs transition-opacity" onclick="if(event.target === this) closeUserRequestsNotifPanel()">
-    <div class="w-full max-w-md h-full bg-white shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden">
-      <!-- Notification Bar Header -->
-      <div class="px-4 py-4 sm:px-5 bg-blue-50/90 border-b border-blue-200 flex items-center justify-between shrink-0">
+  <div id="userRequestsNotifModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-xs transition-opacity" onclick="if(event.target === this) closeUserRequestsNotifPanel()">
+    <div class="w-full h-full sm:h-auto sm:max-h-[88vh] max-w-3xl bg-white sm:rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+      <!-- Modal Header -->
+      <div class="px-4 py-3.5 sm:px-6 sm:py-4 bg-blue-50/90 border-b border-blue-200 flex items-center justify-between shrink-0">
         <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0">
             <i data-lucide="user-plus" class="w-4 h-4"></i>
           </div>
           <div>
             <div class="flex items-center gap-2">
-              <h2 class="text-sm sm:text-base font-bold text-slate-900 leading-tight">User Signup Requests</h2>
+              <h2 class="text-base font-bold text-slate-900 leading-tight">User Signup Requests</h2>
               <span id="userRequestsModalCountBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-600 text-white">0</span>
             </div>
-            <p class="text-[11px] text-slate-600 mt-0.5">Verify user details, select a role, and approve access.</p>
+            <p class="text-xs text-blue-900/80 mt-0.5">Verify user details, select a role, and approve or reject access.</p>
           </div>
         </div>
         <button
@@ -2816,13 +2815,13 @@
         </button>
       </div>
 
-      <!-- Notification Bar Body -->
-      <div id="userRequestsNotifList" class="overflow-y-auto p-4 space-y-3 flex-1 bg-slate-50/70">
+      <!-- Modal Body -->
+      <div id="userRequestsNotifList" class="overflow-y-auto p-4 sm:p-5 space-y-3 flex-1 bg-slate-50/60">
         <!-- Populated dynamically by renderUserRequestsNotifList() -->
       </div>
 
-      <!-- Notification Bar Footer -->
-      <div class="px-4 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+      <!-- Modal Footer -->
+      <div class="px-4 py-3 sm:px-6 bg-white border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onclick="closeUserRequestsNotifPanel(); switchMainTab('users');"
