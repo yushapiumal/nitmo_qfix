@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
-import 'package:qfix_nitmo_new/screens/homeScreen/homeScreen.dart';
-import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
+import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
+import 'package:qfix_nitmo_new/screens/loginScreen/loginScreen.dart';
 
 class MobileSplash extends StatefulWidget {
   const MobileSplash({super.key});
@@ -18,7 +18,6 @@ class MobileSplash extends StatefulWidget {
 class _MobileSplashState extends State<MobileSplash>
     with SingleTickerProviderStateMixin {
   AnimationController? _animationController;
-  final LocalStorage storage = LocalStorage('qfix');
 
   @override
   void initState() {
@@ -36,17 +35,18 @@ class _MobileSplashState extends State<MobileSplash>
   }
 
   startTime() async {
-    var duration = const Duration(milliseconds: 3500);
+    var duration = const Duration(milliseconds: 2200);
     return Timer(duration, navigationPage);
   }
 
   Future<void> navigationPage() async {
-    await storage.ready.then((_) => {
-          if (storage.getItem('token') != null)
-            {Navigator.popAndPushNamed(context, HomeScreen.routeName)}
-          else
-            {Navigator.popAndPushNamed(context, LandingScreen.routeName)}
-        });
+    final profile = await FirebaseAuthHelper.restoreSession();
+    if (!mounted) return;
+    if (profile != null) {
+      Navigator.popAndPushNamed(context, DashScreen.routeName);
+    } else {
+      Navigator.popAndPushNamed(context, LoginScreen.routeName);
+    }
   }
 
   @override

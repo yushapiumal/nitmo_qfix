@@ -14,8 +14,10 @@ import 'package:qfix_nitmo_new/helper/firebase_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/item_search_helper.dart';
 import 'package:qfix_nitmo_new/helper/items_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/stock_log_helper.dart';
+import 'package:qfix_nitmo_new/helper/stock_reservation_helper.dart';
 import 'package:qfix_nitmo_new/helper/suggestions_helper.dart';
 import 'package:qfix_nitmo_new/helper/admin_approval_helper.dart';
+import 'package:qfix_nitmo_new/helper/item_history_sheet.dart';
 
 enum StockMoveMode { stockIn, stockOut }
 
@@ -68,6 +70,11 @@ class _StockInOutScreenState extends State<StockInOutScreen>
   Timer? _historySearchDebounce;
   String _historyQuery = '';
 
+  // Live soft-lock reservations across items (tiny RTDB node)
+  Map<String, StockReservationSummary> _reservationsByItem = const {};
+  StreamSubscription<Map<String, StockReservationSummary>>? _reservationsSub;
+  Timer? _reservationExpiryTimer;
+
   static const List<String> _stockInPresets = [
     'Supplier Delivery',
     'Customer Return',
@@ -110,6 +117,88 @@ class _StockInOutScreenState extends State<StockInOutScreen>
 
     _loadInventoryItems();
     _loadStockLogs();
+    _startReservationWatcher();
+  }
+
+  void _startReservationWatcher() {
+    _reservationsSub?.cancel();
+    _reservationsSub = StockReservationHelper.watchAllReservations().listen(
+      (nextMap) {
+        if (!mounted) return;
+        final prevMap = _reservationsByItem;
+        final keysToRefresh = <String>{};
+
+        // Any item whose reservation dropped or disappeared may have just been
+        // confirmed (DB qty deducted) or cancelled — refresh that single item.
+        for (final entry in prevMap.entries) {
+          final nextSummary = nextMap[entry.key];
+          if (nextSummary == null ||
+              nextSummary.totalReservedQty < entry.value.totalReservedQty) {
+            keysToRefresh.add(entry.key);
+          }
+        }
+
+        setState(() {
+          _reservationsByItem = nextMap;
+        });
+
+        for (final key in keysToRefresh.take(10)) {
+          unawaited(_refreshSingleItemFromRtdb(key));
+        }
+      },
+      onError: (_) {},
+    );
+
+    _reservationExpiryTimer?.cancel();
+    _reservationExpiryTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) {
+        if (!mounted || _reservationsByItem.isEmpty) return;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        bool hasExpired = false;
+        for (final summary in _reservationsByItem.values) {
+          for (final r in summary.otherReservations) {
+            if (r.isExpired(now)) {
+              hasExpired = true;
+              break;
+            }
+          }
+          if (hasExpired) break;
+        }
+        if (hasExpired) {
+          final cleaned = <String, StockReservationSummary>{};
+          for (final entry in _reservationsByItem.entries) {
+            final activeOthers = entry.value.otherReservations
+                .where((r) => !r.isExpired(now))
+                .toList();
+            final otherTotal =
+                activeOthers.fold<int>(0, (sum, r) => sum + r.qty);
+            if (otherTotal > 0) {
+              cleaned[entry.key] = StockReservationSummary(
+                otherReservedQty: otherTotal,
+                otherReservations: activeOthers,
+              );
+            }
+          }
+          setState(() {
+            _reservationsByItem = cleaned;
+          });
+        }
+      },
+    );
+  }
+
+  Future<void> _refreshSingleItemFromRtdb(String itemKey) async {
+    final fresh = await StockReservationHelper.fetchSingleItemFromRtdb(itemKey);
+    if (fresh == null || !mounted) return;
+    final idx = _allItems.indexWhere((it) => _resolveItemKey(it) == itemKey);
+    if (idx != -1) {
+      setState(() {
+        _allItems[idx] = fresh;
+        _rebuildSearchIndex();
+      });
+      await ItemsStorageHelper.instance.setItems(_allItems);
+    }
   }
 
   @override
@@ -127,11 +216,45 @@ class _StockInOutScreenState extends State<StockInOutScreen>
       } else if (upper == 'IN' || upper == 'STOCK_IN') {
         _defaultSheetMode = StockMoveMode.stockIn;
       }
+    } else if (args is Map) {
+      final modeStr = (args['mode'] ?? '').toString().toUpperCase();
+      if (modeStr == 'OUT' || modeStr == 'STOCK_OUT') {
+        _defaultSheetMode = StockMoveMode.stockOut;
+      } else if (modeStr == 'IN' || modeStr == 'STOCK_IN') {
+        _defaultSheetMode = StockMoveMode.stockIn;
+      }
+      final rawItem = args['item'];
+      final targetKey = (args['itemKey'] ?? '').toString().trim();
+      Map<String, dynamic>? initialItem;
+      if (rawItem is Map) {
+        initialItem = Map<String, dynamic>.from(rawItem);
+        if (targetKey.isNotEmpty) {
+          initialItem['_key'] = targetKey;
+        }
+      }
+      if (initialItem != null || targetKey.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!mounted) return;
+          Map<String, dynamic>? target = initialItem;
+          if (targetKey.isNotEmpty) {
+            final fresh =
+                await AdminApprovalHelper.fetchItemFromRtdb(targetKey);
+            if (fresh != null) {
+              target = fresh;
+            }
+          }
+          if (target != null && mounted) {
+            await _openItemStockBottomSheet(target);
+          }
+        });
+      }
     }
   }
 
   @override
   void dispose() {
+    _reservationsSub?.cancel();
+    _reservationExpiryTimer?.cancel();
     _suggestionDebounce?.cancel();
     _historySearchDebounce?.cancel();
     _tabController.dispose();
@@ -385,38 +508,176 @@ class _StockInOutScreenState extends State<StockInOutScreen>
     });
   }
 
-  Future<Map<String, dynamic>?> _findItemByBarcode(String rawCode) async {
+  Future<List<Map<String, dynamic>>> _findItemsByBarcode(String rawCode) async {
     final code = rawCode.trim();
-    if (code.isEmpty) return null;
+    if (code.isEmpty) return const [];
     final lower = code.toLowerCase();
 
+    // 1. Priority: exact match on unique 7-digit numeric_sku
+    for (final item in _allItems) {
+      final numericSku = (item['numeric_sku'] ?? '').toString().trim().toLowerCase();
+      if (numericSku.isNotEmpty && numericSku == lower) {
+        return [item];
+      }
+    }
+
+    // 2. Fallback: match on legacy sku / item_code / DB key (collect ALL matches for duplicate safety)
+    final List<Map<String, dynamic>> legacyMatches = [];
     for (final item in _allItems) {
       final sku = (item['sku'] ?? '').toString().trim().toLowerCase();
       final itemCode = (item['item_code'] ?? '').toString().trim().toLowerCase();
       final key = _resolveItemKey(item).toLowerCase();
       if (sku == lower || itemCode == lower || key == lower) {
-        return item;
+        legacyMatches.add(item);
       }
     }
+    if (legacyMatches.isNotEmpty) return legacyMatches;
 
-    try {
-      final snap = await FirebaseDatabase.instance
-          .ref('vijaya_holding/items')
-          .orderByChild('sku')
-          .equalTo(code)
-          .once();
-      final val = snap.snapshot.value;
-      if (val is Map && val.isNotEmpty) {
-        final firstEntry = val.entries.first;
-        if (firstEntry.value is Map) {
-          final item = Map<String, dynamic>.from(firstEntry.value as Map);
-          item['_key'] = firstEntry.key.toString();
-          return item;
+    // 3. Remote RTDB fallback: check numeric_sku first, then legacy sku
+    for (final field in const ['numeric_sku', 'sku']) {
+      try {
+        final snap = await FirebaseDatabase.instance
+            .ref('vijaya_holding/items')
+            .orderByChild(field)
+            .equalTo(code)
+            .once();
+        final val = snap.snapshot.value;
+        if (val is Map && val.isNotEmpty) {
+          final List<Map<String, dynamic>> remoteMatches = [];
+          val.forEach((k, v) {
+            if (v is Map) {
+              final item = Map<String, dynamic>.from(v);
+              item['_key'] = k.toString();
+              remoteMatches.add(item);
+            }
+          });
+          if (remoteMatches.isNotEmpty) return remoteMatches;
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
-    return null;
+    return const [];
+  }
+
+  Future<Map<String, dynamic>?> _pickMatchingBarcodeItem(
+    String scannedCode,
+    List<Map<String, dynamic>> matches,
+  ) async {
+    return showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.65,
+        ),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 12),
+              decoration: BoxDecoration(
+                color: Colors.orange.shade50,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.warning_amber_rounded, color: Colors.orange.shade800),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${matches.length} Items Share "$scannedCode"',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
+                        ),
+                        const Text(
+                          'Select the exact item to update stock:',
+                          style: TextStyle(fontSize: 12, color: Colors.black54),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.all(12),
+                itemCount: matches.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, idx) {
+                  final item = matches[idx];
+                  final name = (item['item_name'] ?? item['itemName'] ?? 'Item')
+                      .toString()
+                      .trim();
+                  final numSku = (item['numeric_sku'] ?? '').toString().trim();
+                  final price = (item['price'] ?? item['itemRetailPrice'] ?? '')
+                      .toString()
+                      .trim();
+                  final qty = (item['quantity'] ?? item['itemQuantity'] ?? '0')
+                      .toString()
+                      .trim();
+                  final loc = (item['location'] ?? '').toString().trim();
+
+                  return ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    title: Text(
+                      name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          if (numSku.isNotEmpty)
+                            Text(
+                              'Code: $numSku',
+                              style: TextStyle(
+                                color: Colors.teal.shade700,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          if (price.isNotEmpty)
+                            Text('Rs. $price', style: const TextStyle(fontSize: 12)),
+                          Text('Qty: $qty', style: const TextStyle(fontSize: 12)),
+                          if (loc.isNotEmpty)
+                            Text('Loc: $loc', style: const TextStyle(fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.pop(ctx, item),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openBarcodeScanner() async {
@@ -429,12 +690,18 @@ class _StockInOutScreenState extends State<StockInOutScreen>
 
     if (scannedCode == null || scannedCode.trim().isEmpty || !mounted) return;
 
-    final found = await _findItemByBarcode(scannedCode);
+    final matches = await _findItemsByBarcode(scannedCode);
     if (!mounted) return;
 
-    if (found != null) {
+    if (matches.length == 1) {
       HapticFeedback.mediumImpact();
-      await _openItemStockBottomSheet(found);
+      await _openItemStockBottomSheet(matches.first);
+    } else if (matches.length > 1) {
+      HapticFeedback.mediumImpact();
+      final selected = await _pickMatchingBarcodeItem(scannedCode, matches);
+      if (selected != null && mounted) {
+        await _openItemStockBottomSheet(selected);
+      }
     } else {
       Fluttertoast.showToast(
         msg: 'No item found for "$scannedCode"',
@@ -450,6 +717,16 @@ class _StockInOutScreenState extends State<StockInOutScreen>
   /// - Stock IN / Stock OUT toggle at the bottom of the sheet
   /// - Proceeds to Confirmation Dialog before saving
   Future<void> _openItemStockBottomSheet(Map<String, dynamic> item) async {
+    if (!FirebaseAuthHelper.canStockInOut) {
+      Fluttertoast.showToast(
+        msg: FirebaseAuthHelper.stockInOutPermissionError,
+        toastLength: Toast.LENGTH_LONG,
+        backgroundColor: Colors.red.shade700,
+        textColor: Colors.white,
+      );
+      return;
+    }
+
     final itemKey = _resolveItemKey(item);
     if (itemKey.isEmpty) {
       Fluttertoast.showToast(msg: 'Invalid item key');
@@ -459,7 +736,9 @@ class _StockInOutScreenState extends State<StockInOutScreen>
     final name = (item['item_name'] ?? item['itemName'] ?? item['name'] ?? 'Item')
         .toString()
         .trim();
-    final sku = (item['sku'] ?? item['item_code'] ?? '').toString().trim();
+    final numericSku = (item['numeric_sku'] ?? '').toString().trim();
+    final legacySku = (item['sku'] ?? item['item_code'] ?? '').toString().trim();
+    final sku = numericSku.isNotEmpty ? numericSku : legacySku;
     final category = (item['category'] ?? '').toString().trim();
     final model = (item['model'] ?? '').toString().trim();
     final photoUrl = (item['photo_url'] ?? '').toString().trim();
@@ -950,10 +1229,14 @@ class _StockInOutScreenState extends State<StockInOutScreen>
                               (item['item_name'] ?? item['itemName'] ?? 'Item')
                                   .toString()
                                   .trim();
-                          final sku =
+                          final numericSku =
+                              (item['numeric_sku'] ?? '').toString().trim();
+                          final legacySku =
                               (item['sku'] ?? item['item_code'] ?? '')
                                   .toString()
                                   .trim();
+                          final sku =
+                              numericSku.isNotEmpty ? numericSku : legacySku;
                           final model = (item['model'] ?? '').toString().trim();
                           final category =
                               (item['category'] ?? '').toString().trim();
@@ -963,6 +1246,14 @@ class _StockInOutScreenState extends State<StockInOutScreen>
                                     .toString(),
                               ) ??
                               0;
+                          final itemKey = _resolveItemKey(item);
+                          final reservation = _reservationsByItem[itemKey];
+                          final reservedQty = reservation?.totalReservedQty ?? 0;
+                          final availableQty =
+                              StockReservationHelper.effectiveAvailableQty(
+                            dbQty: qty,
+                            reservedQty: reservedQty,
+                          );
                           final isPending = AdminApprovalHelper.isPending(item);
                           final pendingComment =
                               AdminApprovalHelper.getComment(item);
@@ -975,8 +1266,10 @@ class _StockInOutScreenState extends State<StockInOutScreen>
                               side: BorderSide(
                                 color: isPending
                                     ? Colors.amber.shade600
-                                    : Colors.grey.shade200,
-                                width: isPending ? 1.3 : 1.0,
+                                    : (reservedQty > 0
+                                        ? Colors.orange.shade300
+                                        : Colors.grey.shade200),
+                                width: (isPending || reservedQty > 0) ? 1.3 : 1.0,
                               ),
                             ),
                             color: Colors.white,
@@ -1024,79 +1317,135 @@ class _StockInOutScreenState extends State<StockInOutScreen>
                                               ),
                                             ],
                                           ),
-                                              if (sku.isNotEmpty ||
-                                                  model.isNotEmpty ||
-                                                  category.isNotEmpty)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          top: 3),
-                                                  child: Text(
-                                                    [
-                                                      if (sku.isNotEmpty)
-                                                        'SKU: $sku',
-                                                      if (model.isNotEmpty)
-                                                        model,
-                                                      if (category.isNotEmpty)
-                                                        category,
-                                                    ].join(' • '),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color:
-                                                          Colors.grey.shade600,
-                                                    ),
+                                          if (sku.isNotEmpty ||
+                                              model.isNotEmpty ||
+                                              category.isNotEmpty)
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 3),
+                                              child: Text(
+                                                [
+                                                  if (sku.isNotEmpty)
+                                                    'SKU: $sku',
+                                                  if (model.isNotEmpty) model,
+                                                  if (category.isNotEmpty)
+                                                    category,
+                                                ].join(' • '),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: Colors.grey.shade600,
+                                                ),
+                                              ),
+                                            ),
+                                          if (reservedQty > 0)
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 4),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.orange.shade50,
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                    color:
+                                                        Colors.orange.shade300,
                                                   ),
                                                 ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 6,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: qty > 0
-                                                ? Colors.blue.shade50
-                                                : Colors.red.shade50,
-                                            borderRadius:
-                                                BorderRadius.circular(10),
-                                          ),
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                '$qty',
-                                                style: TextStyle(
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: qty > 0
-                                                      ? Colors.blue.shade800
-                                                      : Colors.red.shade800,
+                                                child: Text(
+                                                  reservation != null &&
+                                                          reservation
+                                                              .reservedByLabel
+                                                              .isNotEmpty
+                                                      ? '$reservedQty reserved (${reservation.reservedByLabel})'
+                                                      : '$reservedQty reserved',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color:
+                                                        Colors.orange.shade900,
+                                                  ),
                                                 ),
                                               ),
-                                              Text(
-                                                'in stock',
-                                                style: TextStyle(
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: qty > 0
-                                                      ? Colors.blue.shade600
-                                                      : Colors.red.shade600,
-                                                ),
-                                              ),
-                                            ],
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: availableQty > 0
+                                            ? Colors.blue.shade50
+                                            : Colors.red.shade50,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            '$availableQty',
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.bold,
+                                              color: availableQty > 0
+                                                  ? Colors.blue.shade800
+                                                  : Colors.red.shade800,
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Icon(
-                                          Icons.chevron_right_rounded,
-                                          color: Colors.grey.shade400,
-                                        ),
+                                          Text(
+                                            reservedQty > 0
+                                                ? 'available'
+                                                : 'in stock',
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: availableQty > 0
+                                                  ? Colors.blue.shade600
+                                                  : Colors.red.shade600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      tooltip: 'Item Stock History',
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 32,
+                                      ),
+                                      icon: Icon(
+                                        Icons.history_rounded,
+                                        size: 20,
+                                        color: Colors.blueGrey.shade600,
+                                      ),
+                                      onPressed: () => showItemStockHistorySheet(
+                                        context,
+                                        itemKey: itemKey,
+                                        itemName: name,
+                                        sku: sku,
+                                        currentQty: qty,
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: Colors.grey.shade400,
+                                    ),
                                       ],
                                     ),
                               ),
@@ -1603,35 +1952,122 @@ class _StockBarcodeScannerSheet extends StatefulWidget {
 
 class _StockBarcodeScannerSheetState extends State<_StockBarcodeScannerSheet> {
   final MobileScannerController _scannerController = MobileScannerController(
-    detectionSpeed: DetectionSpeed.normal,
+    cameraResolution: const Size(1080, 1920),
+    detectionSpeed: DetectionSpeed.unrestricted,
     facing: CameraFacing.back,
     torchEnabled: false,
+    formats: const [
+      BarcodeFormat.code128,
+      BarcodeFormat.code39,
+      BarcodeFormat.code93,
+      BarcodeFormat.ean13,
+      BarcodeFormat.ean8,
+      BarcodeFormat.upcA,
+      BarcodeFormat.upcE,
+      BarcodeFormat.itf,
+      BarcodeFormat.codabar,
+      BarcodeFormat.qrCode,
+      BarcodeFormat.dataMatrix,
+    ],
   );
 
+  // Start with slight zoom (~2x on most phones) so users can hold the phone
+  // at a sharp focus distance while still magnifying dense 5-mil 1D barcodes.
+  double _zoomScale = 0.25;
+  double _baseZoomScale = 0.25;
+  bool _initialZoomApplied = false;
   bool _torchOn = false;
   bool _hasPopped = false;
 
   @override
+  void initState() {
+    super.initState();
+    _scannerController.addListener(_onControllerStateChanged);
+  }
+
+  void _onControllerStateChanged() {
+    final state = _scannerController.value;
+    if (!_initialZoomApplied && state.isRunning) {
+      _initialZoomApplied = true;
+      _applyZoom(_zoomScale);
+    }
+    final torchActive = state.torchState == TorchState.on;
+    if (mounted && torchActive != _torchOn) {
+      setState(() => _torchOn = torchActive);
+    }
+  }
+
+  Future<void> _applyZoom(double target) async {
+    final clamped = target.clamp(0.0, 0.85);
+    if (mounted && _zoomScale != clamped) {
+      setState(() => _zoomScale = clamped);
+    } else {
+      _zoomScale = clamped;
+    }
+    if (!_scannerController.value.isRunning) return;
+    try {
+      await _scannerController.setZoomScale(clamped);
+    } catch (_) {
+      // Ignore if device camera does not support programmatic zoom
+    }
+  }
+
+  @override
   void dispose() {
+    _scannerController.removeListener(_onControllerStateChanged);
     _scannerController.dispose();
     super.dispose();
   }
 
   void _handleDetect(BarcodeCapture capture) {
     if (_hasPopped) return;
-    final raw = capture.barcodes.isNotEmpty
-        ? capture.barcodes.first.rawValue?.trim()
-        : null;
+    String? raw;
+    for (final barcode in capture.barcodes) {
+      final candidate = barcode.rawValue?.trim();
+      if (candidate != null && candidate.isNotEmpty) {
+        raw = candidate;
+        break;
+      }
+    }
     if (raw == null || raw.isEmpty) return;
 
     _hasPopped = true;
+    HapticFeedback.lightImpact();
     Navigator.pop(context, raw);
+  }
+
+  Widget _buildZoomPresetChip(String label, double scaleValue) {
+    final bool isSelected = (_zoomScale - scaleValue).abs() < 0.06;
+    return GestureDetector(
+      onTap: () => _applyZoom(scaleValue),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? ColorsRes.appBarBG : Colors.white12,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected ? ColorsRes.appBarBG : Colors.white24,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isSelected ? Colors.white : Colors.white70,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final double guideWidth =
+        (MediaQuery.of(context).size.width - 48).clamp(240.0, 340.0);
+
     return Container(
-      height: MediaQuery.of(context).size.height * 0.65,
+      height: MediaQuery.of(context).size.height * 0.75,
       decoration: const BoxDecoration(
         color: Colors.black,
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
@@ -1666,9 +2102,12 @@ class _StockBarcodeScannerSheetState extends State<_StockBarcodeScannerSheet> {
                     _torchOn ? Icons.flash_on : Icons.flash_off,
                     color: _torchOn ? Colors.amber : Colors.white70,
                   ),
+                  tooltip: _torchOn ? 'Turn off flash' : 'Turn on flash',
                   onPressed: () async {
-                    await _scannerController.toggleTorch();
-                    setState(() => _torchOn = !_torchOn);
+                    if (!_scannerController.value.isRunning) return;
+                    try {
+                      await _scannerController.toggleTorch();
+                    } catch (_) {}
                   },
                 ),
                 IconButton(
@@ -1679,22 +2118,114 @@ class _StockBarcodeScannerSheetState extends State<_StockBarcodeScannerSheet> {
             ),
           ),
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                MobileScanner(
-                  controller: _scannerController,
-                  onDetect: _handleDetect,
-                ),
-                Center(
-                  child: Container(
-                    width: 250,
-                    height: 150,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: ColorsRes.appBarBG, width: 3),
-                      borderRadius: BorderRadius.circular(14),
+            child: GestureDetector(
+              onScaleStart: (_) {
+                _baseZoomScale = _zoomScale;
+              },
+              onScaleUpdate: (details) {
+                if (details.pointerCount < 2) return;
+                final nextZoom =
+                    _baseZoomScale + (details.scale - 1.0) * 0.35;
+                _applyZoom(nextZoom);
+              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  MobileScanner(
+                    controller: _scannerController,
+                    onDetect: _handleDetect,
+                  ),
+                  Center(
+                    child: Container(
+                      width: guideWidth,
+                      height: 125,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: ColorsRes.appBarBG, width: 2.5),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Center(
+                        child: Container(
+                          height: 1.5,
+                          margin: const EdgeInsets.symmetric(horizontal: 14),
+                          color: Colors.redAccent.withValues(alpha: 0.75),
+                        ),
+                      ),
                     ),
                   ),
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: 12,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.6),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          'Hold ~15 cm away • Use Zoom or Flash for small barcodes',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Container(
+            color: Colors.grey.shade900,
+            padding: EdgeInsets.fromLTRB(
+              14,
+              10,
+              14,
+              12 + MediaQuery.of(context).padding.bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _buildZoomPresetChip('1x', 0.0),
+                    const SizedBox(width: 10),
+                    _buildZoomPresetChip('2x', 0.25),
+                    const SizedBox(width: 10),
+                    _buildZoomPresetChip('3x', 0.50),
+                    const SizedBox(width: 10),
+                    _buildZoomPresetChip('4x', 0.72),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    const Icon(Icons.zoom_out, color: Colors.white60, size: 18),
+                    Expanded(
+                      child: SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          activeTrackColor: ColorsRes.appBarBG,
+                          inactiveTrackColor: Colors.white24,
+                          thumbColor: Colors.white,
+                          trackHeight: 3,
+                        ),
+                        child: Slider(
+                          value: _zoomScale,
+                          min: 0.0,
+                          max: 0.85,
+                          onChanged: (v) => _applyZoom(v),
+                        ),
+                      ),
+                    ),
+                    const Icon(Icons.zoom_in, color: Colors.white60, size: 18),
+                  ],
                 ),
               ],
             ),
@@ -1769,27 +2300,44 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
   late final TextEditingController _qtyController;
   late final TextEditingController _reasonController;
   late final TextEditingController _locationController;
-  late final TextEditingController _adminApprovalCommentController;
-  bool _needAdminApproval = false;
   late bool _isAdminApprovalPending;
   late String _pendingApprovalComment;
   late String _pendingApprovalRequestedBy;
   StreamSubscription<DatabaseEvent>? _approvalFlagSub;
+  StreamSubscription<StockReservationSummary>? _reservationSub;
   bool _isSubmitting = false;
+
+  // Live DB stock + soft-lock reservation state
+  late int _liveDbQty;
+  final String _reservationSessionId = StockReservationHelper.createSessionId();
+  StockReservationSummary _otherReservations = StockReservationSummary.empty;
+  int _myReservedQty = 0;
+  bool _hasReservedInSession = false;
+  bool _reservationCommitted = false;
+  String? _reservationError;
+  Timer? _reserveDebounce;
+  Timer? _reservationHeartbeat;
+  int _reserveSeq = 0;
+
+  int get _availableForMe => StockReservationHelper.effectiveAvailableQty(
+        dbQty: _liveDbQty,
+        reservedQty: _otherReservations.otherReservedQty,
+      );
 
   @override
   void initState() {
     super.initState();
     _isStockIn = widget.initialIsStockIn;
+    _liveDbQty = widget.currentQty;
     _qtyController = TextEditingController();
     _reasonController = TextEditingController();
     _locationController = TextEditingController(text: widget.initialLocation);
-    _adminApprovalCommentController = TextEditingController();
     _isAdminApprovalPending = widget.isAdminApprovalPending;
     _pendingApprovalComment = widget.pendingApprovalComment;
     _pendingApprovalRequestedBy = widget.pendingApprovalRequestedBy;
 
     if (widget.itemKey.trim().isNotEmpty) {
+      // Live listener for item quantity & admin approval flag
       _approvalFlagSub = FirebaseDatabase.instance
           .ref('vijaya_holding/items')
           .child(widget.itemKey)
@@ -1802,38 +2350,193 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
           final livePending = AdminApprovalHelper.isPending(liveItem);
           final liveComment = AdminApprovalHelper.getComment(liveItem);
           final liveReqBy = AdminApprovalHelper.getRequestedBy(liveItem);
+          final liveQty = int.tryParse(
+                (liveItem['quantity'] ?? liveItem['itemQuantity'] ?? '$_liveDbQty')
+                    .toString(),
+              ) ??
+              _liveDbQty;
           if (livePending != _isAdminApprovalPending ||
               liveComment != _pendingApprovalComment ||
-              liveReqBy != _pendingApprovalRequestedBy) {
+              liveReqBy != _pendingApprovalRequestedBy ||
+              liveQty != _liveDbQty) {
             setState(() {
               _isAdminApprovalPending = livePending;
               _pendingApprovalComment = liveComment;
               _pendingApprovalRequestedBy = liveReqBy;
+              _liveDbQty = liveQty;
             });
+            _scheduleReservationSync();
           }
         }
       });
+
+      // Live listener for OTHER users' active Stock OUT reservations
+      _reservationSub = StockReservationHelper.watchItemReservations(
+        widget.itemKey,
+        excludeSessionId: _reservationSessionId,
+      ).listen((summary) {
+        if (!mounted) return;
+        setState(() {
+          _otherReservations = summary;
+          if (!_isStockIn) {
+            final entered = int.tryParse(_qtyController.text.trim()) ?? 0;
+            if (entered <= _availableForMe) {
+              _reservationError = null;
+            }
+          }
+        });
+        if (!_isStockIn && !_isSubmitting) {
+          final entered = int.tryParse(_qtyController.text.trim()) ?? 0;
+          if (entered > _availableForMe && _myReservedQty > 0) {
+            _scheduleReservationSync(immediate: true);
+          }
+        }
+      }, onError: (_) {});
+
+      // Keep our active reservation alive while this sheet stays open
+      _reservationHeartbeat = Timer.periodic(
+        StockReservationHelper.heartbeatInterval,
+        (_) {
+          if (!mounted || _isSubmitting || _isStockIn) return;
+          final entered = int.tryParse(_qtyController.text.trim()) ?? 0;
+          if (entered > 0 && entered <= _availableForMe && _myReservedQty > 0) {
+            unawaited(_syncReservationNow());
+          }
+        },
+      );
     }
+  }
+
+  void _scheduleReservationSync({bool immediate = false}) {
+    _reserveDebounce?.cancel();
+    if (_isSubmitting || _reservationCommitted) return;
+
+    final enteredQty = int.tryParse(_qtyController.text.trim()) ?? 0;
+    final shouldHold =
+        !_isStockIn && enteredQty > 0 && enteredQty <= _availableForMe;
+
+    if (!shouldHold) {
+      if (_myReservedQty > 0 || _hasReservedInSession) {
+        _reserveSeq++;
+        final hadReserved = _myReservedQty > 0;
+        if (mounted && (hadReserved || _reservationError != null)) {
+          setState(() {
+            _myReservedQty = 0;
+            _reservationError = null;
+          });
+        } else {
+          _myReservedQty = 0;
+        }
+        _hasReservedInSession = false;
+        unawaited(
+          StockReservationHelper.releaseReservation(
+            itemKey: widget.itemKey,
+            sessionId: _reservationSessionId,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (immediate) {
+      unawaited(_syncReservationNow());
+    } else {
+      _reserveDebounce = Timer(
+        const Duration(milliseconds: 160),
+        () => unawaited(_syncReservationNow()),
+      );
+    }
+  }
+
+  Future<StockReservationResult?> _syncReservationNow() async {
+    if (!mounted || _isSubmitting || _reservationCommitted) return null;
+    final enteredQty = int.tryParse(_qtyController.text.trim()) ?? 0;
+    if (_isStockIn || enteredQty <= 0) {
+      if (_myReservedQty > 0 || _hasReservedInSession) {
+        _hasReservedInSession = false;
+        if (mounted) {
+          setState(() {
+            _myReservedQty = 0;
+            _reservationError = null;
+          });
+        }
+        await StockReservationHelper.releaseReservation(
+          itemKey: widget.itemKey,
+          sessionId: _reservationSessionId,
+        );
+      }
+      return null;
+    }
+
+    final seq = ++_reserveSeq;
+    final res = await StockReservationHelper.reserveQuantity(
+      itemKey: widget.itemKey,
+      sessionId: _reservationSessionId,
+      requestedQty: enteredQty,
+      liveDbQty: _liveDbQty,
+      userName: widget.currentUser,
+      userId: StockLogHelper.getCurrentUserId(),
+    );
+
+    if (!mounted || seq != _reserveSeq) return res;
+
+    setState(() {
+      if (res.success) {
+        _myReservedQty = res.reservedQty;
+        if (res.reservedQty > 0) _hasReservedInSession = true;
+        _reservationError = null;
+      } else {
+        _myReservedQty = 0;
+        _reservationError = res.errorMessage;
+      }
+    });
+    return res;
   }
 
   @override
   void dispose() {
+    _reserveDebounce?.cancel();
+    _reservationHeartbeat?.cancel();
     _approvalFlagSub?.cancel();
+    _reservationSub?.cancel();
+    if (!_reservationCommitted && (_myReservedQty > 0 || _hasReservedInSession)) {
+      unawaited(
+        StockReservationHelper.releaseReservation(
+          itemKey: widget.itemKey,
+          sessionId: _reservationSessionId,
+        ),
+      );
+    }
     _qtyController.dispose();
     _reasonController.dispose();
     _locationController.dispose();
-    _adminApprovalCommentController.dispose();
     super.dispose();
   }
 
   Future<void> _handleProceed() async {
     final enteredQty = int.tryParse(_qtyController.text.trim()) ?? 0;
+    final availableBase = _isStockIn ? _liveDbQty : _availableForMe;
     final previewQty = _isStockIn
-        ? (widget.currentQty + enteredQty)
-        : (widget.currentQty - enteredQty);
+        ? (_liveDbQty + enteredQty)
+        : (availableBase - enteredQty);
     final bool isNegative = !_isStockIn && previewQty < 0;
 
     if (enteredQty <= 0 || isNegative || _isSubmitting) return;
+
+    // Ensure our Stock OUT reservation is firmly held on the server before confirming
+    if (!_isStockIn && _myReservedQty != enteredQty) {
+      final resCheck = await _syncReservationNow();
+      if (!mounted) return;
+      if (resCheck != null && !resCheck.success) {
+        Fluttertoast.showToast(
+          msg: resCheck.errorMessage ?? 'Insufficient available stock',
+          backgroundColor: Colors.red.shade700,
+          textColor: Colors.white,
+          toastLength: Toast.LENGTH_LONG,
+        );
+        return;
+      }
+    }
 
     final Color accent =
         _isStockIn ? Colors.green.shade700 : Colors.red.shade700;
@@ -1841,7 +2544,8 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
         ? _reasonController.text.trim()
         : (_isStockIn ? 'Stock Received (IN)' : 'Stock Issued (OUT)');
     final finalLocation = _locationController.text.trim();
-    final finalApprovalComment = _adminApprovalCommentController.text.trim();
+    final dbAfterConfirm =
+        _isStockIn ? (_liveDbQty + enteredQty) : (_liveDbQty - enteredQty);
 
     // Unfocus keyboard cleanly before showing confirmation dialog
     FocusScope.of(context).unfocus();
@@ -1952,7 +2656,7 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
                         ),
                       ),
                       Text(
-                        '${widget.currentQty}  ➔  $previewQty',
+                        '$_liveDbQty  ➔  $dbAfterConfirm',
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 14,
@@ -1961,6 +2665,29 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
                       ),
                     ],
                   ),
+                  if (!_isStockIn && _otherReservations.hasOtherReservations) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Others Reserved',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Colors.black54,
+                          ),
+                        ),
+                        Text(
+                          '${_otherReservations.otherReservedQty} (${_otherReservations.reservedByLabel})',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.orange.shade900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1969,11 +2696,6 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
             if (finalLocation.isNotEmpty)
               _confirmMetaRow('Location', finalLocation),
             _confirmMetaRow('Staff', widget.currentUser),
-            if (_needAdminApproval) ...[
-              _confirmMetaRow('Approval', 'Need Admin Approval'),
-              if (finalApprovalComment.isNotEmpty)
-                _confirmMetaRow('Comment', finalApprovalComment),
-            ],
           ],
         ),
         actions: [
@@ -2014,8 +2736,9 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
       reason: finalReason,
       location: finalLocation,
       customUser: widget.currentUser,
-      needAdminApproval: _needAdminApproval,
-      adminApprovalComment: finalApprovalComment,
+      needAdminApproval: false,
+      adminApprovalComment: '',
+      reservationSessionId: _isStockIn ? null : _reservationSessionId,
     );
 
     if (res.success && finalLocation.isNotEmpty) {
@@ -2035,6 +2758,9 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
       return;
     }
 
+    _reservationCommitted = true;
+    _myReservedQty = 0;
+
     Navigator.pop(
       context,
       _ItemStockUpdateResult(
@@ -2042,8 +2768,8 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
         isStockIn: _isStockIn,
         enteredQty: enteredQty,
         updatedBy: widget.currentUser,
-        needAdminApproval: _needAdminApproval,
-        adminApprovalComment: finalApprovalComment,
+        needAdminApproval: false,
+        adminApprovalComment: '',
       ),
     );
   }
@@ -2079,9 +2805,11 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
   @override
   Widget build(BuildContext context) {
     final enteredQty = int.tryParse(_qtyController.text.trim()) ?? 0;
+    final availableForMe = _availableForMe;
+    final displayBaseQty = _isStockIn ? _liveDbQty : availableForMe;
     final previewQty = _isStockIn
-        ? (widget.currentQty + enteredQty)
-        : (widget.currentQty - enteredQty);
+        ? (_liveDbQty + enteredQty)
+        : (availableForMe - enteredQty);
     final bool isNegative = !_isStockIn && previewQty < 0;
     final Color accent =
         _isStockIn ? Colors.green.shade700 : Colors.red.shade700;
@@ -2166,6 +2894,19 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
                   ),
                 ),
                 IconButton(
+                  tooltip: 'Item Stock History',
+                  icon: Icon(Icons.history_rounded, color: Colors.blueGrey.shade700),
+                  onPressed: _isSubmitting
+                      ? null
+                      : () => showItemStockHistorySheet(
+                            context,
+                            itemKey: widget.itemKey,
+                            itemName: widget.name,
+                            sku: widget.sku,
+                            currentQty: _liveDbQty,
+                          ),
+                ),
+                IconButton(
                   icon: const Icon(Icons.close, color: Colors.grey),
                   onPressed: _isSubmitting ? null : () => Navigator.pop(context),
                 ),
@@ -2185,46 +2926,130 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
                       isNegative ? Colors.red.shade300 : Colors.grey.shade300,
                 ),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Current Stock',
-                        style: TextStyle(fontSize: 11, color: Colors.black54),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            !_isStockIn &&
+                                    _otherReservations.hasOtherReservations
+                                ? 'Available Stock'
+                                : 'Current Stock',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.black54,
+                            ),
+                          ),
+                          Text(
+                            '$displayBaseQty',
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ),
-                      Text(
-                        '${widget.currentQty}',
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Icon(
+                        Icons.arrow_forward_rounded,
+                        color: Colors.grey.shade600,
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          const Text(
+                            'New Stock',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.black54,
+                            ),
+                          ),
+                          Text(
+                            '$previewQty',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold,
+                              color: isNegative ? Colors.red.shade700 : accent,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                  Icon(
-                    Icons.arrow_forward_rounded,
-                    color: Colors.grey.shade600,
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      const Text(
-                        'New Stock',
-                        style: TextStyle(fontSize: 11, color: Colors.black54),
+                  if (_otherReservations.hasOtherReservations) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
                       ),
-                      Text(
-                        '$previewQty',
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.bold,
-                          color: isNegative ? Colors.red.shade700 : accent,
-                        ),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.orange.shade300),
                       ),
-                    ],
-                  ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.lock_clock_outlined,
+                            size: 14,
+                            color: Colors.orange.shade900,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'DB Stock: $_liveDbQty • ${_otherReservations.otherReservedQty} reserved by ${_otherReservations.reservedByLabel}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.orange.shade900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (!_isStockIn && _myReservedQty > 0) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.teal.shade200),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.check_circle_outline_rounded,
+                            size: 14,
+                            color: Colors.teal.shade800,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Reserved for you: $_myReservedQty (tap Stock OUT to deduct from DB)',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.teal.shade900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2232,9 +3057,22 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
             if (isNegative) ...[
               const SizedBox(height: 6),
               Text(
-                'Available stock is only ${widget.currentQty} — cannot take out $enteredQty!',
+                _otherReservations.hasOtherReservations
+                    ? 'Available stock is only $availableForMe (${_otherReservations.otherReservedQty} reserved by ${_otherReservations.reservedByLabel}) — cannot take out $enteredQty!'
+                    : 'Available stock is only $availableForMe — cannot take out $enteredQty!',
                 style: TextStyle(
                   color: Colors.red.shade700,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ] else if (_reservationError != null &&
+                _reservationError!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                _reservationError!,
+                style: TextStyle(
+                  color: Colors.orange.shade900,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -2243,48 +3081,157 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
 
             const SizedBox(height: 14),
 
-            // Need Admin Approval checkbox + popping comment (before text fields)
-            if (!_isAdminApprovalPending) ...[
-              AdminApprovalCheckboxSection(
-                value: _needAdminApproval,
-                onChanged: (val) => setState(() => _needAdminApproval = val),
-                commentController: _adminApprovalCommentController,
-                enabled: !_isSubmitting,
-              ),
-              const SizedBox(height: 12),
-            ],
-
-            // Item Count Input (Direct Type)
-            TextField(
-              controller: _qtyController,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              autofocus: true,
-              enabled: !_isSubmitting,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: 'Item Count (Quantity)',
-                hintText: 'Type quantity (e.g. 10, 25, 100)',
-                prefixIcon: Icon(
-                  _isStockIn ? Icons.add_rounded : Icons.remove_rounded,
-                  color: accent,
+            // Combined Row: Stock IN / OUT toggle on the LEFT + Item Count on the RIGHT
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  flex: 6,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: _isSubmitting
+                                ? null
+                                : () {
+                                    setState(() => _isStockIn = true);
+                                    _scheduleReservationSync(immediate: true);
+                                  },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 12, horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: _isStockIn
+                                    ? Colors.green.shade700
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.arrow_downward_rounded,
+                                    size: 15,
+                                    color: _isStockIn
+                                        ? Colors.white
+                                        : Colors.grey.shade700,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'IN (+)',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12.5,
+                                      color: _isStockIn
+                                          ? Colors.white
+                                          : Colors.grey.shade700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: _isSubmitting
+                                ? null
+                                : () {
+                                    setState(() => _isStockIn = false);
+                                    _scheduleReservationSync(immediate: true);
+                                  },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 12, horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: !_isStockIn
+                                    ? Colors.red.shade700
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.arrow_upward_rounded,
+                                    size: 15,
+                                    color: !_isStockIn
+                                        ? Colors.white
+                                        : Colors.grey.shade700,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'OUT (-)',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12.5,
+                                      color: !_isStockIn
+                                          ? Colors.white
+                                          : Colors.grey.shade700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 5,
+                  child: TextField(
+                    controller: _qtyController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    autofocus: true,
+                    enabled: !_isSubmitting,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    onChanged: (_) {
+                      setState(() {});
+                      _scheduleReservationSync();
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Item Count',
+                      hintText: 'Qty',
+                      prefixIcon: Icon(
+                        _isStockIn ? Icons.add_rounded : Icons.remove_rounded,
+                        color: accent,
+                        size: 20,
+                      ),
+                      prefixIconConstraints: const BoxConstraints(minWidth: 34),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: accent, width: 2),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 13,
+                      ),
+                    ),
+                  ),
                 ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: accent, width: 2),
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 14,
-                ),
-              ),
+              ],
             ),
 
             const SizedBox(height: 12),
@@ -2402,104 +3349,6 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
             ],
 
             const SizedBox(height: 16),
-
-            // Stock IN / Stock OUT Toggle at the bottom of the Bottom Sheet
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.grey.shade300),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: _isSubmitting
-                          ? null
-                          : () => setState(() => _isStockIn = true),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        decoration: BoxDecoration(
-                          color: _isStockIn
-                              ? Colors.green.shade700
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.arrow_downward_rounded,
-                              size: 18,
-                              color: _isStockIn
-                                  ? Colors.white
-                                  : Colors.grey.shade700,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'STOCK IN (+)',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13.5,
-                                color: _isStockIn
-                                    ? Colors.white
-                                    : Colors.grey.shade700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: _isSubmitting
-                          ? null
-                          : () => setState(() => _isStockIn = false),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        decoration: BoxDecoration(
-                          color: !_isStockIn
-                              ? Colors.red.shade700
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.arrow_upward_rounded,
-                              size: 18,
-                              color: !_isStockIn
-                                  ? Colors.white
-                                  : Colors.grey.shade700,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'STOCK OUT (-)',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13.5,
-                                color: !_isStockIn
-                                    ? Colors.white
-                                    : Colors.grey.shade700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 14),
 
             // Submit Button -> Triggers Confirmation Dialog
             SizedBox(

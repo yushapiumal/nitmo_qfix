@@ -23,9 +23,8 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
-  // Sign in asynchronously without blocking first frame on slow/offline networks;
-  // FirebaseAuthHelper.rtdb* calls automatically await the same in-flight future.
-  unawaited(FirebaseAuthHelper.ensureSignedIn());
+  // Restore existing authenticated Wijaya Holding session asynchronously.
+  unawaited(FirebaseAuthHelper.restoreSession());
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.dumpErrorToConsole(details);
@@ -77,7 +76,7 @@ class _NitmoAPPState extends State<NitmoAPP> {
         .listen((InternetConnectionStatus event) async {
       final hasInternet = event == InternetConnectionStatus.connected;
       if (hasInternet) {
-        unawaited(FirebaseAuthHelper.ensureSignedIn());
+        unawaited(FirebaseAuthHelper.restoreSession());
       }
       setState(() {
         hasConnection = hasInternet;

@@ -1,19 +1,14 @@
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:localstorage/localstorage.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
-import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
-import 'package:qfix_nitmo_new/screens/homeScreen/homeScreen.dart';
-import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
-
+import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
 
 class MobileLogin extends StatefulWidget {
   const MobileLogin({super.key});
-
-  // const MobileLogin({Key? key}) : super(key: key);
 
   @override
   State<MobileLogin> createState() => _MobileLoginState();
@@ -21,40 +16,28 @@ class MobileLogin extends StatefulWidget {
 
 class _MobileLoginState extends State<MobileLogin>
     with SingleTickerProviderStateMixin {
-  final LocalStorage storage = LocalStorage('qfix');
   final formKey = GlobalKey<FormState>();
 
-  late FirebaseMessaging messaging;
   bool _obscureTextPassword = true;
   AnimationController? _animationController;
-  TextEditingController emailController = TextEditingController();
-  TextEditingController passwordController = TextEditingController();
-  bool _validate = false;
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
   String errorMsg = "";
-  APIService apiServer = APIService();
   bool loader = false;
+
   @override
   void initState() {
     super.initState();
     _animationController = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 2000));
-    setFirebaseToken();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-  }
-
-  setFirebaseToken() async {
-    messaging = FirebaseMessaging.instance;
-    // await storage.ready.then((_) => {
-    messaging.getToken().then((value) {
-      // print('messaging token ${value}');
-      storage.setItem('messageToken', value);
-    });
-    // });
   }
 
   @override
   void dispose() {
     _animationController!.dispose();
+    emailController.dispose();
+    passwordController.dispose();
     super.dispose();
   }
 
@@ -70,20 +53,23 @@ class _MobileLoginState extends State<MobileLogin>
         animationController: _animationController,
         child: TextFormField(
           validator: (val) {
-            if (val!.isNotEmpty) {
-              return null;
-            } else {
-              return AppLocalizations.of(context)!.errorUsername;
+            final v = (val ?? '').trim();
+            if (v.isEmpty) {
+              return 'Please enter your email address';
             }
+            if (!v.contains('@') || !v.contains('.')) {
+              return AppLocalizations.of(context)!.errorEmail;
+            }
+            return null;
           },
           onChanged: (_) {
-            setState(() {
-              errorMsg = "";
-              _validate = false;
-            });
+            if (errorMsg.isNotEmpty) {
+              setState(() => errorMsg = "");
+            }
           },
           controller: emailController,
           keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
           decoration: InputDecoration(
             contentPadding: const EdgeInsets.only(left: 15.0),
             hintStyle: TextStyle(
@@ -111,9 +97,8 @@ class _MobileLoginState extends State<MobileLogin>
                 width: 1,
               ),
             ),
-            labelText:
-                AppLocalizations.of(context)!.username, //StringsRes.emailText,
-            hintText: "", //StringsRes.emailAddressText,
+            labelText: 'Email',
+            hintText: 'user@wijayaholding.com',
           ),
         ),
       ),
@@ -132,21 +117,21 @@ class _MobileLoginState extends State<MobileLogin>
         animationController: _animationController,
         child: TextFormField(
           validator: (val) {
-            if (val!.isNotEmpty) {
+            if (val != null && val.isNotEmpty) {
               return null;
-            } else {
-              return AppLocalizations.of(context)!.errorPassword;
             }
+            return AppLocalizations.of(context)!.errorPassword;
           },
           onChanged: (_) {
-            setState(() {
-              errorMsg = "";
-              _validate = false;
-            });
+            if (errorMsg.isNotEmpty) {
+              setState(() => errorMsg = "");
+            }
           },
+          onFieldSubmitted: (_) => login(),
           obscureText: _obscureTextPassword,
           controller: passwordController,
           keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.done,
           decoration: InputDecoration(
             contentPadding: const EdgeInsets.only(left: 15.0),
             hintStyle: TextStyle(
@@ -193,63 +178,35 @@ class _MobileLoginState extends State<MobileLogin>
     );
   }
 
-  checkEmailValidate() {
-    bool emailValid = RegExp(r'^.+@[a-zA-Z]+\.{1}[a-zA-Z]+(\.{0,1}[a-zA-Z]+)$')
-        .hasMatch(emailController.text);
+  Future<void> login() async {
+    if (loader) return;
+    if (!formKey.currentState!.validate()) return;
+
+    FocusScope.of(context).unfocus();
     setState(() {
-      errorMsg = AppLocalizations.of(context)!.errorEmail;
-      _validate = !emailValid;
+      loader = true;
+      errorMsg = "";
     });
-  }
 
-  login() async {
-    if (formKey.currentState!.validate()) {
+    final result = await FirebaseAuthHelper.signInWithEmailAndPassword(
+      email: emailController.text.trim(),
+      password: passwordController.text,
+    );
+
+    if (!mounted) return;
+
+    if (result.success) {
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        DashScreen.routeName,
+        (route) => false,
+      );
+    } else {
       setState(() {
-        loader = true;
+        loader = false;
+        errorMsg = result.errorMessage ?? 'Sign in failed. Please try again.';
       });
-      // checkEmailValidate();
-      if (!_validate) {
-        setState(() {
-          errorMsg = "";
-        });
-        var log = await apiServer.login(
-            emailController.text, passwordController.text);
-
-        if (log) {
-          Navigator.popAndPushNamed(context, HomeScreen.routeName);
-        } else {
-          setState(() {
-            loader = false;
-          });
-        }
-      }
     }
-    // if (emailController.text.isEmpty || passwordController.text.isEmpty) {
-    //   setState(() {
-    //     errorMsg = "Please enter login details";
-    //     _validate = true;
-    //   });
-    // } else {
-    //   setState(() {
-    //     loader = true;
-    //   });
-    //   // checkEmailValidate();
-    //   if (!_validate) {
-    //     setState(() {
-    //       errorMsg = "";
-    //     });
-    //     var log = await apiServer.login(
-    //         emailController.text, passwordController.text);
-
-    //     if (log) {
-    //       Navigator.popAndPushNamed(context, HomeScreen.routeName);
-    //     } else {
-    //       setState(() {
-    //         loader = false;
-    //       });
-    //     }
-    //   }
-    // }
   }
 
   @override
@@ -265,22 +222,7 @@ class _MobileLoginState extends State<MobileLogin>
           appBar: AppBar(
             backgroundColor: ColorsRes.backgroundColor,
             shadowColor: Colors.transparent,
-            leading: SlideAnimation(
-              position: 1,
-              itemCount: 8,
-              slideDirection: SlideDirection.fromTop,
-              animationController: _animationController,
-              child: GestureDetector(
-                onTap: () {
-                  Navigator.popAndPushNamed(context, LandingScreen.routeName);
-                },
-                child: Padding(
-                  padding: EdgeInsets.only(
-                      left: MediaQuery.of(context).size.width / 20),
-                  child: Icon(Icons.close, color: ColorsRes.purpalColor),
-                ),
-              ),
-            ),
+            automaticallyImplyLeading: false,
           ),
           body: SingleChildScrollView(
             child: Column(
@@ -293,18 +235,13 @@ class _MobileLoginState extends State<MobileLogin>
                       Container(
                         margin: const EdgeInsets.only(top: 20),
                         decoration: BoxDecoration(
-                          borderRadius: const BorderRadius.only(
-                              topLeft: Radius.circular(10),
-                              topRight: Radius.circular(10),
-                              bottomLeft: Radius.circular(10),
-                              bottomRight: Radius.circular(10)),
+                          borderRadius: const BorderRadius.all(Radius.circular(10)),
                           boxShadow: [
                             BoxShadow(
                               color: Colors.grey.withOpacity(0.5),
                               spreadRadius: 5,
                               blurRadius: 7,
-                              offset:
-                                  const Offset(0, 3), // changes position of shadow
+                              offset: const Offset(0, 3),
                             ),
                           ],
                         ),
@@ -320,34 +257,80 @@ class _MobileLoginState extends State<MobileLogin>
                               top: MediaQuery.of(context).size.width / 10,
                               left: MediaQuery.of(context).size.height / 22,
                               right: MediaQuery.of(context).size.height / 18,
-                              bottom: 10.0),
+                              bottom: 4.0),
                           child: SlideAnimation(
                             position: 2,
                             itemCount: 10,
                             slideDirection: SlideDirection.fromRight,
                             animationController: _animationController,
-                            child: Text(
-                              AppLocalizations.of(context)!.login,
-                              textAlign: TextAlign.start,
-                              style: TextStyle(
-                                color: ColorsRes.purpalColor,
-                                fontSize: 28,
-                                fontWeight: FontWeight.normal,
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  AppLocalizations.of(context)!.login,
+                                  textAlign: TextAlign.start,
+                                  style: TextStyle(
+                                    color: ColorsRes.purpalColor,
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.normal,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Wijaya Holding Inventory',
+                                  style: TextStyle(
+                                    color: ColorsRes.warmGreyColor,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-                      SizedBox(height: MediaQuery.of(context).size.height / 20),
+                      SizedBox(height: MediaQuery.of(context).size.height / 25),
+                      if (errorMsg.isNotEmpty)
+                        Container(
+                          width: double.infinity,
+                          margin: EdgeInsets.symmetric(
+                            horizontal: MediaQuery.of(context).size.width / 12,
+                            vertical: 6,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.red.shade200),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.error_outline,
+                                  color: Colors.red.shade700, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  errorMsg,
+                                  style: TextStyle(
+                                    color: Colors.red.shade800,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       showEmail(),
                       showPassword(),
-
                       SizedBox(height: MediaQuery.of(context).size.height / 60),
                       GestureDetector(
-                        onTap: () async {
-                          await apiServer.showToast(
-                              AppLocalizations.of(context)!
-                                  .contactAdministrator);
+                        onTap: () {
+                          Fluttertoast.showToast(
+                            msg: AppLocalizations.of(context)!.contactAdministrator,
+                            toastLength: Toast.LENGTH_LONG,
+                          );
                         },
                         child: SlideAnimation(
                           position: 5,
@@ -382,19 +365,15 @@ class _MobileLoginState extends State<MobileLogin>
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
                               loader
-                                  ? Container(
-                                      child: const Center(
-                                        child: CircularProgressIndicator(
-                                          valueColor:
-                                              AlwaysStoppedAnimation<Color>(
-                                                  Colors.blue),
-                                        ),
+                                  ? const Center(
+                                      child: CircularProgressIndicator(
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                                Colors.blue),
                                       ),
                                     )
                                   : const SizedBox(),
-                              const SizedBox(
-                                width: 20,
-                              ),
+                              const SizedBox(width: 20),
                               SlideAnimation(
                                 position: 6,
                                 itemCount: 10,
@@ -403,9 +382,7 @@ class _MobileLoginState extends State<MobileLogin>
                                 child: Align(
                                   alignment: Alignment.topRight,
                                   child: GestureDetector(
-                                    onTap: () {
-                                      login();
-                                    },
+                                    onTap: loader ? null : login,
                                     child: Container(
                                       margin: EdgeInsets.only(
                                           right: MediaQuery.of(context)
@@ -426,110 +403,7 @@ class _MobileLoginState extends State<MobileLogin>
                           ),
                         ],
                       ),
-                      // Padding(
-                      //   padding: EdgeInsets.only(
-                      //     top: MediaQuery.of(context).size.height / 15,
-                      //   ),
-                      //   child: Column(
-                      //     children: [
-                      //       SlideAnimation(
-                      //         position: 7,
-                      //         itemCount: 10,
-                      //         slideDirection: SlideDirection.fromRight,
-                      //         animationController: _animationController,
-                      //         child: Text(
-                      //           StringsRes.loginWithSocialMediaText,
-                      //           textAlign: TextAlign.center,
-                      //           style: TextStyle(
-                      //             color: ColorsRes.purpalColor,
-                      //             fontSize: 16,
-                      //             fontWeight: FontWeight.normal,
-                      //           ),
-                      //         ),
-                      //       ),
-                      //       SizedBox(
-                      //         height: MediaQuery.of(context).size.height / 99,
-                      //       ),
-                      //       Row(
-                      //         mainAxisAlignment: MainAxisAlignment.center,
-                      //         children: [
-                      //           SlideAnimation(
-                      //             position: 8,
-                      //             itemCount: 10,
-                      //             slideDirection: SlideDirection.fromRight,
-                      //             animationController: _animationController,
-                      //             child: Container(
-                      //               decoration: DesignConfig.buttonShadowColor(
-                      //                   ColorsRes.greyColor, 10.0),
-                      //               child: SvgPicture.asset(
-                      //                 "assets/svg/fb.svg",
-                      //               ),
-                      //             ),
-                      //           ),
-                      //           SizedBox(width: 10.0),
-                      //           SlideAnimation(
-                      //             position: 9,
-                      //             itemCount: 10,
-                      //             slideDirection: SlideDirection.fromRight,
-                      //             animationController: _animationController,
-                      //             child: Container(
-                      //               decoration: DesignConfig.buttonShadowColor(
-                      //                   ColorsRes.greyColor, 10.0),
-                      //               child: SvgPicture.asset(
-                      //                 "assets/svg/google.svg",
-                      //               ),
-                      //             ),
-                      //           )
-                      //         ],
-                      //       )
-                      //     ],
-                      //   ),
-                      // ),
                       SizedBox(height: MediaQuery.of(context).size.height / 25),
-                      // SlideAnimation(
-                      //   position: 10,
-                      //   itemCount: 10,
-                      //   slideDirection: SlideDirection.fromBottom,
-                      //   animationController: _animationController,
-                      //   child: Row(
-                      //     mainAxisAlignment: MainAxisAlignment.center,
-                      //     children: [
-                      //       Padding(
-                      //         padding: EdgeInsets.only(
-                      //             top: 15.0,
-                      //             left: MediaQuery.of(context).size.width / 12,
-                      //             right: 10.0),
-                      //         child: Text(
-                      //           StringsRes.doNotHaveAccountText,
-                      //           textAlign: TextAlign.center,
-                      //           style: TextStyle(
-                      //             color: ColorsRes.greyColor,
-                      //             fontSize: 16,
-                      //             fontWeight: FontWeight.normal,
-                      //           ),
-                      //         ),
-                      //       ),
-                      //       GestureDetector(
-                      //         onTap: () {},
-                      //         child: Padding(
-                      //           padding: EdgeInsets.only(
-                      //               top: 15.0,
-                      //               right: MediaQuery.of(context).size.width / 12),
-                      //           child: Text(
-                      //             StringsRes.signUpText,
-                      //             textAlign: TextAlign.center,
-                      //             style: TextStyle(
-                      //               color: ColorsRes.purpalColor,
-                      //               fontSize: 16,
-                      //               fontWeight: FontWeight.normal,
-                      //               decoration: TextDecoration.underline,
-                      //             ),
-                      //           ),
-                      //         ),
-                      //       ),
-                      //     ],
-                      //   ),
-                      // ),
                     ],
                   ),
                 ),

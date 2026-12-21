@@ -9,6 +9,7 @@ class IndexedInventoryItem {
   final String key;
   final String name;
   final String sku;
+  final String numericSku;
   final String model;
   final String category;
   final String subCategory;
@@ -20,6 +21,7 @@ class IndexedInventoryItem {
 
   final String nameLower;
   final String skuLower;
+  final String numericSkuLower;
   final String modelLower;
   final String categoryLower;
   final String subCategoryLower;
@@ -36,7 +38,7 @@ class IndexedInventoryItem {
   final String compactSubCategory;
 
   /// Per-field normalized token & stem sets for weighted full-text scoring.
-  final Set<String> idTokens; // SKU, model, cc_code
+  final Set<String> idTokens; // numeric_sku, SKU, model, cc_code
   final Set<String> nameTokens; // item_name
   final Set<String> categoryTokens; // category, sub_category
   final Set<String> metaTokens; // location, locations, options, extra_options
@@ -48,6 +50,7 @@ class IndexedInventoryItem {
     required this.key,
     required this.name,
     required this.sku,
+    this.numericSku = '',
     required this.model,
     required this.category,
     required this.subCategory,
@@ -58,6 +61,7 @@ class IndexedInventoryItem {
     required this.qty,
     required this.nameLower,
     required this.skuLower,
+    this.numericSkuLower = '',
     required this.modelLower,
     required this.categoryLower,
     required this.subCategoryLower,
@@ -437,6 +441,7 @@ class ItemSearchIndex {
       final name = (data['item_name'] ?? data['itemName'] ?? data['name'] ?? '')
           .toString()
           .trim();
+      final numericSku = (data['numeric_sku'] ?? '').toString().trim();
       final sku = (data['sku'] ??
               data['item_code'] ??
               data['itemCode'] ??
@@ -534,7 +539,7 @@ class ItemSearchIndex {
         }
       });
 
-      final idText = '$sku $model $ccCode'.trim();
+      final idText = '$numericSku $sku $model $ccCode'.trim();
       final catText = '$category $subCategory'.trim();
       final metaText = metaParts.join(' ');
       final descText = descParts.join(' ');
@@ -547,9 +552,11 @@ class ItemSearchIndex {
       final descTokens = _tokenizeField(descText);
 
       // Also index separator-stripped SKU/Model/CC as tokens (e.g. "avhz5250bt")
+      final compactNumericSku = numericSku.toLowerCase().replaceAll(_nonAlnum, '');
       final compactSku = sku.toLowerCase().replaceAll(_nonAlnum, '');
       final compactModel = model.toLowerCase().replaceAll(_nonAlnum, '');
       final compactCc = ccCode.toLowerCase().replaceAll(_nonAlnum, '');
+      if (compactNumericSku.length >= 2) idTokens.add(compactNumericSku);
       if (compactSku.length >= 2) idTokens.add(compactSku);
       if (compactModel.length >= 2) idTokens.add(compactModel);
       if (compactCc.length >= 2) idTokens.add(compactCc);
@@ -587,6 +594,7 @@ class ItemSearchIndex {
 
       final nameLower = name.toLowerCase();
       final skuLower = sku.toLowerCase();
+      final numericSkuLower = numericSku.toLowerCase();
       final modelLower = model.toLowerCase();
       final categoryLower = category.toLowerCase();
       final subCategoryLower = subCategory.toLowerCase();
@@ -597,6 +605,7 @@ class ItemSearchIndex {
           key: key,
           name: name,
           sku: sku,
+          numericSku: numericSku,
           model: model,
           category: category,
           subCategory: subCategory,
@@ -607,6 +616,7 @@ class ItemSearchIndex {
           qty: qty,
           nameLower: nameLower,
           skuLower: skuLower,
+          numericSkuLower: numericSkuLower,
           modelLower: modelLower,
           categoryLower: categoryLower,
           subCategoryLower: subCategoryLower,
@@ -964,7 +974,8 @@ class ItemSearchIndex {
     double score = 0;
 
     // 1. Exact full-field matches (highest priority)
-    if (entry.skuLower == query ||
+    if (entry.numericSkuLower == query ||
+        entry.skuLower == query ||
         entry.modelLower == query ||
         entry.nameLower == query) {
       score += 1200;
@@ -976,14 +987,16 @@ class ItemSearchIndex {
     // 2. Prefix & exact phrase matches
     if (entry.nameLower.startsWith(query)) {
       score += 650;
-    } else if (entry.skuLower.startsWith(query) ||
+    } else if (entry.numericSkuLower.startsWith(query) ||
+        entry.skuLower.startsWith(query) ||
         entry.modelLower.startsWith(query)) {
       score += 620;
     } else if (entry.nameLower.contains(' $query')) {
       score += 480;
     } else if (entry.nameLower.contains(query)) {
       score += 420;
-    } else if (entry.skuLower.contains(query) ||
+    } else if (entry.numericSkuLower.contains(query) ||
+        entry.skuLower.contains(query) ||
         entry.modelLower.contains(query)) {
       score += 400;
     } else if (entry.categoryLower.contains(query) ||
@@ -1410,8 +1423,10 @@ class GoogleStyleSuggestionsList extends StatelessWidget {
 
           // 3. Matching Item suggestion row
           final entry = suggestions[itemIndex];
+          final displaySku =
+              entry.numericSku.isNotEmpty ? entry.numericSku : entry.sku;
           final subtitleParts = <String>[
-            if (entry.sku.isNotEmpty) 'SKU: ${entry.sku}',
+            if (displaySku.isNotEmpty) 'SKU: $displaySku',
             if (entry.model.isNotEmpty) 'Model: ${entry.model}',
             if (entry.category.isNotEmpty) entry.category,
             if (entry.location.isNotEmpty) 'Loc: ${entry.location}',

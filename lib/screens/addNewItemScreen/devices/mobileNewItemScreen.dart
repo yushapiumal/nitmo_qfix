@@ -19,9 +19,12 @@ import 'package:qfix_nitmo_new/helper/image_compress_helper.dart';
 import 'package:qfix_nitmo_new/helper/firebase_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/items_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/suggestions_helper.dart';
-import 'package:qfix_nitmo_new/helper/sku_generator_helper.dart';
 import 'package:qfix_nitmo_new/helper/stock_log_helper.dart';
 import 'package:qfix_nitmo_new/helper/admin_approval_helper.dart';
+import 'package:qfix_nitmo_new/helper/category_normalizer.dart';
+import 'package:qfix_nitmo_new/helper/numeric_sku_helper.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
+import 'package:qfix_nitmo_new/screens/stockInOutScreen/stockInOutScreen.dart';
 
 class MobileNewItemScreen extends StatefulWidget {
   final Map<String, dynamic>? itemToEdit;
@@ -119,6 +122,144 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
 
   bool get isEditMode => widget.itemToEdit != null && !widget.isClone;
 
+  // Short unique numeric SKU (3-digit Category + 4-digit Item, e.g. 1740005)
+  String _existingNumericSku = '';
+  String _originalCategory = '';
+  String? _previewNumericSku;
+  Timer? _numericSkuDebounce;
+
+  bool get _willReallocateNumericSku =>
+      isEditMode &&
+      NumericSkuHelper.shouldReallocateForCategory(
+        existingNumericSku: _existingNumericSku,
+        originalCategory: _originalCategory,
+        newCategory: categoryController.text,
+      );
+
+  void _scheduleNumericSkuPreview() {
+    _numericSkuDebounce?.cancel();
+    if (isEditMode && !_willReallocateNumericSku) {
+      if (_previewNumericSku != null && mounted) {
+        setState(() => _previewNumericSku = null);
+      }
+      return;
+    }
+    _numericSkuDebounce = Timer(const Duration(milliseconds: 350), () async {
+      final preview = await NumericSkuHelper.previewNextNumericSku(
+        categoryController.text,
+      );
+      if (mounted) {
+        setState(() => _previewNumericSku = preview);
+      }
+    });
+  }
+
+  Widget _buildNumericSkuCard() {
+    final bool isUpdatingForCategory =
+        isEditMode && _willReallocateNumericSku && _existingNumericSku.isNotEmpty;
+    final bool isLocked =
+        isEditMode && !_willReallocateNumericSku && _existingNumericSku.isNotEmpty;
+    final String displayCode = isUpdatingForCategory
+        ? '$_existingNumericSku → ${_previewNumericSku ?? 'New SKU on Save'}'
+        : (isLocked
+            ? _existingNumericSku
+            : (_previewNumericSku ?? 'Auto on Save'));
+    final String copyableCode = isUpdatingForCategory
+        ? (_previewNumericSku ?? _existingNumericSku)
+        : (isLocked ? _existingNumericSku : (_previewNumericSku ?? ''));
+
+    final Color bgColor = isUpdatingForCategory
+        ? Colors.amber.shade50
+        : (isLocked ? Colors.teal.shade50 : Colors.blue.shade50);
+    final Color borderColor = isUpdatingForCategory
+        ? Colors.amber.shade400
+        : (isLocked ? Colors.teal.shade300 : Colors.blue.shade200);
+    final Color accentColor = isUpdatingForCategory
+        ? Colors.amber.shade800
+        : (isLocked ? Colors.teal.shade700 : Colors.blue.shade700);
+    final Color textColor = isUpdatingForCategory
+        ? Colors.amber.shade900
+        : (isLocked ? Colors.teal.shade900 : Colors.blue.shade900);
+
+    return Container(
+      margin: EdgeInsets.symmetric(
+        horizontal: MediaQuery.of(context).size.width / 12,
+        vertical: 8,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isUpdatingForCategory ? Icons.sync_alt_rounded : Icons.tag_rounded,
+            color: accentColor,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isUpdatingForCategory
+                      ? 'Numeric SKU (Updates for New Category)'
+                      : (isLocked ? 'Numeric SKU' : 'Numeric SKU (Auto)'),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: accentColor,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  displayCode,
+                  style: TextStyle(
+                    fontSize: isUpdatingForCategory ? 15 : 17,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: isUpdatingForCategory ? 0.8 : 1.4,
+                    color: textColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: accentColor,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              isUpdatingForCategory ? 'UPDATES' : (isLocked ? 'LOCKED' : 'AUTO'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          if (copyableCode.isNotEmpty)
+            IconButton(
+              tooltip: 'Copy SKU',
+              icon: Icon(
+                Icons.copy_rounded,
+                size: 18,
+                color: accentColor,
+              ),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: copyableCode));
+                Fluttertoast.showToast(msg: 'Copied $copyableCode');
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   void _startTimer() {
     _itemTimer?.cancel();
     _secondsElapsed = 0;
@@ -205,6 +346,10 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       final item = widget.itemToEdit!;
       itemCodeController.text =
           (item['sku'] ?? item['item_code'] ?? '').toString();
+      if (!widget.isClone) {
+        _existingNumericSku = NumericSkuHelper.extractFromMap(item);
+        _originalCategory = (item['category'] ?? '').toString().trim();
+      }
       itemNameController.text = (item['item_name'] ?? '').toString();
       quantityController.text =
           (item['quantity'] ?? item['itemQuantity'] ?? '').toString();
@@ -310,6 +455,11 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       }
     }
 
+    categoryController.addListener(_scheduleNumericSkuPreview);
+    if (!isEditMode || _existingNumericSku.isEmpty || _willReallocateNumericSku) {
+      _scheduleNumericSkuPreview();
+    }
+
     _loadSuggestions();
   }
 
@@ -325,7 +475,11 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       _workInPriceSuggestions.addAll(SuggestionsHelper.instance.workInPriceSuggestions);
       _priorityPriceSuggestions.addAll(SuggestionsHelper.instance.priorityPriceSuggestions);
       _technicianPriceSuggestions.addAll(SuggestionsHelper.instance.technicianPriceSuggestions);
-      _categorySuggestions.addAll(SuggestionsHelper.instance.categorySuggestions);
+      _categorySuggestions.addAll(
+        CategoryNormalizer.deduplicateCategories(
+          SuggestionsHelper.instance.categorySuggestions,
+        ),
+      );
       _modelSuggestions.addAll(SuggestionsHelper.instance.modelSuggestions);
       _ccCodeSuggestions.addAll(SuggestionsHelper.instance.ccCodeSuggestions);
       _subCategorySuggestions.addAll(SuggestionsHelper.instance.subCategorySuggestions);
@@ -388,7 +542,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
     final workIn = (data['work_in_price'] ?? '').toString().trim();
     final priority = (data['priority_price'] ?? '').toString().trim();
     final tech = (data['technician_price'] ?? '').toString().trim();
-    final cat = (data['category'] ?? '').toString().trim();
+    final cat = CategoryNormalizer.normalize((data['category'] ?? '').toString());
     final model = (data['model'] ?? '').toString().trim();
     final ccCode = (data['cc_code'] ?? data['ccCode'] ?? '').toString().trim();
     final subCat = (data['sub_category'] ?? '').toString().trim();
@@ -428,6 +582,8 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
 
   @override
   void dispose() {
+    _numericSkuDebounce?.cancel();
+    categoryController.removeListener(_scheduleNumericSkuPreview);
     _itemTimer?.cancel();
     _approvalFlagSub?.cancel();
     _adminApprovalCommentController.dispose();
@@ -624,28 +780,6 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         textColor: Colors.white,
       );
     }
-  }
-
-  void _autoGenerateSku() {
-    final generated = SkuGeneratorHelper.generateSku(
-      category: categoryController.text,
-      brandOrModel: modelController.text,
-      specOrSubCategory: subCategoryController.text,
-      variantOrOption: optionsController.text,
-      itemName: itemNameController.text,
-    );
-    itemCodeController.text = generated;
-    itemCodeController.selection = TextSelection.fromPosition(
-      TextPosition(offset: generated.length),
-    );
-    setState(() {});
-    Fluttertoast.showToast(
-      msg: "Generated SKU: $generated",
-      toastLength: Toast.LENGTH_SHORT,
-      gravity: ToastGravity.BOTTOM,
-      backgroundColor: Colors.deepPurple,
-      textColor: Colors.white,
-    );
   }
 
   Widget _buildPhotoUploadField() {
@@ -1041,6 +1175,26 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       return;
     }
 
+    // Normalize category and prevent duplicate/typo categories before saving
+    final rawCategory = categoryController.text.trim();
+    if (rawCategory.isNotEmpty) {
+      final resolvedCategory = await CategoryNormalizer.resolveOrConfirmCategory(
+        context: context,
+        rawInput: rawCategory,
+        existingCategories: {
+          ..._categorySuggestions,
+          ...SuggestionsHelper.instance.categorySuggestions,
+        },
+      );
+      if (resolvedCategory == null || !mounted) {
+        return;
+      }
+      categoryController.text = resolvedCategory;
+      if (resolvedCategory.isNotEmpty) {
+        _categorySuggestions.add(resolvedCategory);
+      }
+    }
+
     setState(() {
       btnDisable = true;
     });
@@ -1088,21 +1242,81 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         photoData = _base64Image!;
       }
 
-      final String finalSku = itemCodeController.text.trim();
-      final String currentUserName = (storage.getItem('user_name') ??
-              storage.getItem('name') ??
-              storage.getItem('userId') ??
-              'User')
-          .toString()
-          .trim();
+      final String newCategory = categoryController.text.trim();
+      final bool categoryChanged = isEditing &&
+          NumericSkuHelper.rtdbCategoryKey(_originalCategory) !=
+              NumericSkuHelper.rtdbCategoryKey(newCategory);
+      final bool needsNewNumericSku = !isEditing ||
+          NumericSkuHelper.shouldReallocateForCategory(
+            existingNumericSku: _existingNumericSku,
+            originalCategory: _originalCategory,
+            newCategory: newCategory,
+          );
+
+      final String previousNumericSku = _existingNumericSku;
+      String finalNumericSku = isEditing ? _existingNumericSku : '';
+      bool skuReallocated = false;
+      if (needsNewNumericSku) {
+        final allocated = await NumericSkuHelper.allocateNextNumericSku(
+          newCategory,
+        );
+        if (allocated != null && allocated.isNotEmpty) {
+          finalNumericSku = allocated;
+          skuReallocated =
+              isEditing && previousNumericSku.isNotEmpty && allocated != previousNumericSku;
+        } else if (isEditing &&
+            (categoryChanged ||
+                (previousNumericSku.startsWith('000') &&
+                    NumericSkuHelper.rtdbCategoryKey(newCategory) != 'UNCATEGORIZED'))) {
+          // Never write mismatched category + stale SKU into DB when offline
+          if (mounted) {
+            setState(() => btnDisable = false);
+            _showFeedbackSnackBar(
+              "Could not generate new SKU for this category. Please check internet and try again.",
+              isError: true,
+            );
+          }
+          return;
+        }
+      }
+
+      // Sync primary SKU fields whenever creating new, category changed, or SKU was numeric/empty.
+      final bool syncPrimarySku = !isEditing ||
+          skuReallocated ||
+          NumericSkuHelper.shouldSyncPrimarySku(
+            existingSku: itemCodeController.text,
+            oldNumericSku: previousNumericSku,
+            categoryChanged: categoryChanged,
+          );
+      final String finalSku = syncPrimarySku && finalNumericSku.isNotEmpty
+          ? finalNumericSku
+          : (itemCodeController.text.trim().isNotEmpty
+              ? itemCodeController.text.trim()
+              : finalNumericSku);
+      if (syncPrimarySku && finalNumericSku.isNotEmpty) {
+        itemCodeController.text = finalNumericSku;
+      }
+
+      final String currentUserName = StockLogHelper.getCurrentUserName();
+      final String currentUserId = StockLogHelper.getCurrentUserId();
+      final String existingCreatedBy =
+          (widget.itemToEdit?['created_by'] ?? widget.itemToEdit?['createdBy'] ?? '')
+              .toString()
+              .trim();
+      final String existingCreatedByUid =
+          (widget.itemToEdit?['created_by_uid'] ?? '').toString().trim();
 
       final Map<String, dynamic> itemData = {
         '_key': newKey,
         'sku': finalSku,
         'item_code': finalSku,
+        'itemTag': finalSku,
+        if (finalNumericSku.isNotEmpty) 'numeric_sku': finalNumericSku,
         'item_name': itemNameController.text.trim(),
-        'quantity': quantityController.text.trim(),
-        'itemQuantity': int.tryParse(quantityController.text.trim()) ?? 0,
+        if (!isEditing) ...{
+          'quantity': quantityController.text.trim(),
+          'itemQuantity': int.tryParse(quantityController.text.trim()) ?? 0,
+        },
         'price': priceController.text.trim(),
         'itemRetailPrice': double.tryParse(priceController.text.trim()) ?? 0.0,
         'work_in_price': workInPriceController.text.trim(),
@@ -1127,8 +1341,19 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                 DateTime.now().millisecondsSinceEpoch)
             : DateTime.now().millisecondsSinceEpoch,
         'updated_at': DateTime.now().millisecondsSinceEpoch,
-        'created_by': currentUserName,
-        'createdBy': currentUserName,
+        'updated_by': currentUserName,
+        if (currentUserId.isNotEmpty) 'updated_by_uid': currentUserId,
+        'created_by': (isEditing && existingCreatedBy.isNotEmpty)
+            ? existingCreatedBy
+            : currentUserName,
+        'createdBy': (isEditing && existingCreatedBy.isNotEmpty)
+            ? existingCreatedBy
+            : currentUserName,
+        if ((isEditing && existingCreatedByUid.isNotEmpty) ||
+            (!isEditing && currentUserId.isNotEmpty))
+          'created_by_uid': (isEditing && existingCreatedByUid.isNotEmpty)
+              ? existingCreatedByUid
+              : currentUserId,
         if (_needAdminApproval)
           ...AdminApprovalHelper.buildFlagPayload(
             comment: _adminApprovalCommentController.text,
@@ -1345,24 +1570,6 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
           }
           return;
         }
-
-        // Log quantity change if edited
-        final int prevQty = int.tryParse(
-          (widget.itemToEdit?['quantity'] ?? widget.itemToEdit?['itemQuantity'] ?? '0').toString(),
-        ) ?? 0;
-        final int currentNewQty = int.tryParse(quantityController.text.trim()) ?? 0;
-        if (prevQty != currentNewQty) {
-          StockLogHelper.logStockChange(
-            itemKey: editKey,
-            itemName: itemNameController.text.trim(),
-            sku: finalSku,
-            previousQty: prevQty,
-            newQty: currentNewQty,
-            category: categoryController.text.trim(),
-            model: modelController.text.trim(),
-            reason: 'Item Updated via Mobile App',
-          );
-        }
       } else {
         final Map<String, dynamic> createPayload = {
           ...itemData,
@@ -1423,8 +1630,12 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         description: itemDetailController.text,
       );
 
+      final String numericSuffix = skuReallocated
+          ? ' • SKU: $previousNumericSku → $finalNumericSku'
+          : (finalNumericSku.isNotEmpty ? ' • SKU: $finalNumericSku' : '');
+
       if (isEditing) {
-        _showFeedbackSnackBar("Item updated successfully!");
+        _showFeedbackSnackBar("Item updated successfully!$numericSuffix");
         if (mounted) {
           Navigator.pop(context, "Item updated successfully!");
         }
@@ -1432,7 +1643,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       }
 
       if (widget.isClone) {
-        _showFeedbackSnackBar("Cloned item saved successfully!");
+        _showFeedbackSnackBar("Cloned item saved!$numericSuffix");
         if (mounted) {
           Navigator.pop(context, "Cloned item saved successfully!");
         }
@@ -1442,8 +1653,8 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
       // Success SnackBar & Form reset if adding new item
       _showFeedbackSnackBar(
         isFieldDifferentVariant
-            ? "Saved as a new different item!"
-            : "Item saved successfully!",
+            ? "Saved as a new different item!$numericSuffix"
+            : "Item saved successfully!$numericSuffix",
       );
 
       setState(() {
@@ -1469,8 +1680,10 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         itemDetailController.clear();
         _needAdminApproval = false;
         _adminApprovalCommentController.clear();
+        _previewNumericSku = null;
         btnDisable = false;
       });
+      _scheduleNumericSkuPreview();
 
     } catch (e) {
       setState(() {
@@ -1661,15 +1874,140 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                   hintText: "Enter item name",
                 ),
 
-                // Quantity (manual type + suggestions)
-                _buildField(
-                  controller: quantityController,
-                  focusNode: quantityFocusNode,
-                  suggestions: _quantitySuggestions,
-                  labelText: "Quantity",
-                  hintText: "Enter quantity",
-                  keyboardType: TextInputType.number,
-                ),
+                // Quantity: editable on new item, read-only click-to-Stock-IN/OUT when editing (matches Web)
+                if (widget.editKey != null && widget.editKey!.trim().isNotEmpty)
+                  Container(
+                    margin: EdgeInsets.symmetric(
+                      horizontal: MediaQuery.of(context).size.width / 12,
+                      vertical: MediaQuery.of(context).size.width / 50,
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () async {
+                        if (!FirebaseAuthHelper.canStockInOut) {
+                          _showFeedbackSnackBar(
+                            FirebaseAuthHelper.stockInOutPermissionError,
+                            isError: true,
+                          );
+                          return;
+                        }
+                        final String editKey = widget.editKey!.trim();
+                        final Map<String, dynamic> targetItem = {
+                          ...?widget.itemToEdit,
+                          '_key': editKey,
+                          'item_name': itemNameController.text.trim(),
+                          'sku': itemCodeController.text.trim(),
+                          'quantity': quantityController.text.trim(),
+                        };
+                        await Navigator.pushNamed(
+                          context,
+                          StockInOutScreen.routeName,
+                          arguments: {
+                            'itemKey': editKey,
+                            'item': targetItem,
+                          },
+                        );
+                        // Refresh live quantity when returning from Stock IN/OUT
+                        final fresh =
+                            await AdminApprovalHelper.fetchItemFromRtdb(editKey);
+                        if (fresh != null && mounted) {
+                          final freshQty =
+                              (fresh['quantity'] ?? fresh['itemQuantity'] ?? '')
+                                  .toString()
+                                  .trim();
+                          if (freshQty.isNotEmpty) {
+                            setState(() {
+                              quantityController.text = freshQty;
+                            });
+                          }
+                        }
+                      },
+                      child: InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: "Quantity in Stock",
+                          helperText: FirebaseAuthHelper.canStockInOut
+                              ? "Read-only • Tap to open Stock IN / OUT"
+                              : "Read-only • Stock IN / OUT requires Manager or Admin permission",
+                          helperStyle: TextStyle(
+                            fontSize: 11.5,
+                            color: FirebaseAuthHelper.canStockInOut
+                                ? Colors.blue.shade700
+                                : Colors.grey.shade600,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          filled: true,
+                          fillColor: Colors.blue.shade50.withValues(alpha: 0.5),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: Colors.blue.shade200),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: Colors.blue.shade200),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              quantityController.text.trim().isEmpty
+                                  ? '0'
+                                  : quantityController.text.trim(),
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: FirebaseAuthHelper.canStockInOut
+                                    ? Colors.blue.shade700
+                                    : Colors.grey.shade500,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.swap_horiz_rounded,
+                                    color: Colors.white,
+                                    size: 14,
+                                  ),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'IN / OUT',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  _buildField(
+                    controller: quantityController,
+                    focusNode: quantityFocusNode,
+                    suggestions: _quantitySuggestions,
+                    labelText: "Quantity",
+                    hintText: "Enter quantity",
+                    keyboardType: TextInputType.number,
+                  ),
 
                 // Price (manual type + suggestions)
                 _buildField(
@@ -1784,42 +2122,8 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
                   maxLines: 3,
                 ),
 
-                // SKU / Item Code (Optional - user can generate after entering fields above)
-                _buildField(
-                  controller: itemCodeController,
-                  focusNode: itemCodeFocusNode,
-                  suggestions: _skuSuggestions,
-                  labelText: "SKU / Item Code (Optional)",
-                  hintText: "Enter SKU or tap 'Generate SKU' below",
-                  scanable: true,
-                  onAutoGenerate: _autoGenerateSku,
-                ),
-                Container(
-                  margin: EdgeInsets.symmetric(
-                    horizontal: MediaQuery.of(context).size.width / 12,
-                    vertical: 4,
-                  ),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.deepPurple.shade700,
-                        backgroundColor: Colors.deepPurple.shade50,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          side: BorderSide(color: Colors.deepPurple.shade200),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      ),
-                      icon: const Icon(Icons.auto_awesome, size: 18),
-                      label: const Text(
-                        "Generate SKU from Fields",
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                      onPressed: _autoGenerateSku,
-                    ),
-                  ),
-                ),
+                // Short Unique Numeric SKU
+                _buildNumericSkuCard(),
 
                 const SizedBox(height: 24),
 

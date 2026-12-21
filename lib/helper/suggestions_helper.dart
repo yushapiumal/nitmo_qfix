@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:localstorage/localstorage.dart';
+import 'package:qfix_nitmo_new/helper/category_normalizer.dart';
 
 /// Comprehensive suggestion manager for Add/Edit item screens.
 /// Combines pre-seeded commercial refrigeration & HVAC keywords,
@@ -199,7 +200,7 @@ class SuggestionsHelper {
   void _loadSeedKeywords() {
     nameSuggestions.addAll(seedNames);
     skuSuggestions.addAll(seedSkus);
-    categorySuggestions.addAll(seedCategories);
+    _mergeCategoryList(seedCategories);
     locationSuggestions.addAll(seedLocations);
     modelSuggestions.addAll(seedModels);
     optionsSuggestions.addAll(seedOptions);
@@ -221,7 +222,7 @@ class SuggestionsHelper {
         _mergeList(workInPriceSuggestions, raw['work_in']);
         _mergeList(priorityPriceSuggestions, raw['priority']);
         _mergeList(technicianPriceSuggestions, raw['tech']);
-        _mergeList(categorySuggestions, raw['category']);
+        _mergeCategoryList(raw['category']);
         _mergeList(modelSuggestions, raw['model']);
         _mergeList(ccCodeSuggestions, raw['cc_code']);
         _mergeList(subCategorySuggestions, raw['sub_category']);
@@ -231,6 +232,15 @@ class SuggestionsHelper {
       }
     } catch (e) {
       print("SuggestionsHelper _loadFromLocalStorage error: $e");
+    }
+  }
+
+  void _mergeCategoryList(dynamic list) {
+    if (list is List) {
+      for (var it in list) {
+        final s = CategoryNormalizer.normalize(it?.toString() ?? '');
+        if (s.isNotEmpty) categorySuggestions.add(s);
+      }
     }
   }
 
@@ -257,7 +267,7 @@ class SuggestionsHelper {
         map.forEach((k, v) {
           if (v is List) {
             final key = k.toString();
-            if (key == 'categories') _mergeList(categorySuggestions, v);
+            if (key == 'categories') _mergeCategoryList(v);
             if (key == 'locations') _mergeList(locationSuggestions, v);
             if (key == 'models') _mergeList(modelSuggestions, v);
             if (key == 'names') _mergeList(nameSuggestions, v);
@@ -308,7 +318,7 @@ class SuggestionsHelper {
     final workIn = (item['work_in_price'] ?? '').toString().trim();
     final priority = (item['priority_price'] ?? '').toString().trim();
     final tech = (item['technician_price'] ?? '').toString().trim();
-    final cat = (item['category'] ?? '').toString().trim();
+    final cat = CategoryNormalizer.normalize((item['category'] ?? '').toString());
     final model = (item['model'] ?? item['itemModel'] ?? '').toString().trim();
     final ccCode = (item['cc_code'] ?? item['ccCode'] ?? '').toString().trim();
     final subCat = (item['sub_category'] ?? '').toString().trim();
@@ -378,7 +388,10 @@ class SuggestionsHelper {
     if (workInPrice != null && workInPrice.trim().isNotEmpty) workInPriceSuggestions.add(workInPrice.trim());
     if (priorityPrice != null && priorityPrice.trim().isNotEmpty) priorityPriceSuggestions.add(priorityPrice.trim());
     if (technicianPrice != null && technicianPrice.trim().isNotEmpty) technicianPriceSuggestions.add(technicianPrice.trim());
-    if (category != null && category.trim().isNotEmpty) categorySuggestions.add(category.trim());
+    if (category != null) {
+      final normCat = CategoryNormalizer.normalize(category);
+      if (normCat.isNotEmpty) categorySuggestions.add(normCat);
+    }
     if (model != null && model.trim().isNotEmpty) modelSuggestions.add(model.trim());
     if (ccCode != null && ccCode.trim().isNotEmpty) ccCodeSuggestions.add(ccCode.trim());
     if (subCategory != null && subCategory.trim().isNotEmpty) subCategorySuggestions.add(subCategory.trim());
@@ -389,9 +402,11 @@ class SuggestionsHelper {
     await _persistToLocalStorage();
 
     // Also mirror to RTDB lightweight suggestions node
+    final cleanCategories =
+        CategoryNormalizer.deduplicateCategories(categorySuggestions).take(500).toList();
     try {
       FirebaseDatabase.instance.ref('vijaya_holding/suggestions').update({
-        'categories': categorySuggestions.take(100).toList(),
+        'categories': cleanCategories,
         'locations': locationSuggestions.take(100).toList(),
         'models': modelSuggestions.take(100).toList(),
         'cc_codes': ccCodeSuggestions.take(100).toList(),
@@ -405,6 +420,8 @@ class SuggestionsHelper {
   Future<void> _persistToLocalStorage() async {
     try {
       await _storage.ready;
+      final cleanCategories =
+          CategoryNormalizer.deduplicateCategories(categorySuggestions).take(500).toList();
       await _storage.setItem('words', {
         'sku': skuSuggestions.take(250).toList(),
         'name': nameSuggestions.take(500).toList(),
@@ -413,7 +430,7 @@ class SuggestionsHelper {
         'work_in': workInPriceSuggestions.take(50).toList(),
         'priority': priorityPriceSuggestions.take(50).toList(),
         'tech': technicianPriceSuggestions.take(50).toList(),
-        'category': categorySuggestions.take(100).toList(),
+        'category': cleanCategories,
         'model': modelSuggestions.take(150).toList(),
         'cc_code': ccCodeSuggestions.take(150).toList(),
         'sub_category': subCategorySuggestions.take(80).toList(),

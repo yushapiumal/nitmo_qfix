@@ -1,0 +1,50 @@
+{
+  "users": [
+    {
+      "username": "Admin",
+      "email": "admin@wijayaholding.com",
+      "password": "CHANGE_ME_123",
+      "role": "admin",
+      "active": true
+    },
+    {
+      "username": "Yushan",
+      "email": "yushan@wijayaholding.com",
+      "password": "CHANGE_ME_123",
+      "role": "stock_manager",
+      "active": true
+    },
+    {
+      "username": "Dharani",
+      "email": "dharani@wijayaholding.com",
+      "password": "CHANGE_ME_123",
+      "role": "stock_manager",
+      "active": true
+    },
+    {
+      "username": "Shivagaran",
+      "email": "shivagaran@wijayaholding.com",
+      "password": "CHANGE_ME_123",
+      "role": "staff",
+      "active": true
+    },
+    {
+      "username": "Sithumi",
+      "email": "sithumi@wijayaholding.com",
+      "password": "CHANGE_ME_123",
+      "role": "staff",
+      "active": true
+    }
+  ],
+  "aliases": {
+    "admin": "Admin",
+    "admin (qt_update)": "Admin",
+    "web admin": "Admin",
+    "shiva": "Shivagaran",
+    "shivagaran": "Shivagaran",
+    "sithu": "Sithumi",
+    "sithumi": "Sithumi",
+    "yushan": "Yushan",
+    "dharani": "Dharani"
+  }
+}

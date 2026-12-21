@@ -5,11 +5,10 @@ import 'package:provider/provider.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/DesignConfig.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/provider/locale_provider.dart';
-import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
-
-
+import 'package:qfix_nitmo_new/screens/loginScreen/loginScreen.dart';
 
 class MobileProfileScreen extends StatefulWidget {
   const MobileProfileScreen({super.key});
@@ -31,12 +30,15 @@ class _MobileProfileScreenState extends State<MobileProfileScreen>
     _animationController = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 2000));
     super.initState();
-    storage.ready.then((_) => {
-          setState(() {
-            myId = storage.getItem('sId');
-            myName = storage.getItem('name');
-          })
-        });
+    storage.ready.then((_) {
+      if (!mounted) return;
+      setState(() {
+        myId = FirebaseAuthHelper.currentRole.displayLabel;
+        myName = FirebaseAuthHelper.currentUserName.isNotEmpty
+            ? FirebaseAuthHelper.currentUserName
+            : (storage.getItem('name') ?? 'User').toString();
+      });
+    });
   }
 
   @override
@@ -293,11 +295,15 @@ class _MobileProfileScreenState extends State<MobileProfileScreen>
                                       AppLocalizations.of(context)!.no),
                                 ),
                                 TextButton(
-                                  // onPressed: () => Navigator.of(context).pop(true),
-                                  onPressed: () {
-                                    storage.clear();
-                                    Navigator.popAndPushNamed(
-                                        context, LandingScreen.routeName);
+                                  onPressed: () async {
+                                    Navigator.pop(context);
+                                    await FirebaseAuthHelper.signOut();
+                                    if (!mounted) return;
+                                    Navigator.pushNamedAndRemoveUntil(
+                                      this.context,
+                                      LoginScreen.routeName,
+                                      (route) => false,
+                                    );
                                   },
                                   child: Text(
                                       AppLocalizations.of(context)!.yes),

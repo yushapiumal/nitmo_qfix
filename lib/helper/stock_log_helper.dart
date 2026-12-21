@@ -2,17 +2,19 @@ import 'dart:convert';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
+import 'package:qfix_nitmo_new/helper/stock_reservation_helper.dart';
 
 class StockLogHelper {
   static final LocalStorage _storage = LocalStorage('qfix');
 
-  /// Gets the currently active logged in user's display name
+  /// Gets the currently active logged in user's display name (canonical username)
   static String getCurrentUserName() {
+    final authName = FirebaseAuthHelper.currentUserName.trim();
+    if (authName.isNotEmpty) return authName;
     try {
       final name = _storage.getItem('user_name') ??
           _storage.getItem('name') ??
           _storage.getItem('userName') ??
-          _storage.getItem('userId') ??
           '';
       final trimmed = name.toString().trim();
       return trimmed.isNotEmpty ? trimmed : 'Staff Member';
@@ -21,8 +23,10 @@ class StockLogHelper {
     }
   }
 
-  /// Gets the currently active logged in user's ID
+  /// Gets the currently active logged in user's Firebase UID
   static String getCurrentUserId() {
+    final authUid = FirebaseAuthHelper.currentUserId.trim();
+    if (authUid.isNotEmpty) return authUid;
     try {
       final id = _storage.getItem('user_id') ??
           _storage.getItem('userId') ??
@@ -175,14 +179,49 @@ class StockLogHelper {
     );
   }
 
-  /// Fetches recent stock history for a specific item key
+  /// Fetches stock movement history for a specific item key (REST-first with SDK fallback).
   static Future<List<Map<String, dynamic>>> getItemStockHistory(String itemKey) async {
+    final cleanKey = itemKey.trim();
+    if (cleanKey.isEmpty) return [];
+
+    // 1. Fast RTDB REST indexed query
+    try {
+      final resp = await FirebaseAuthHelper.rtdbGet(
+        '/vijaya_holding/stock_logs.json',
+        queryParameters: {
+          'orderBy': '"item_key"',
+          'equalTo': '"$cleanKey"',
+        },
+        timeout: const Duration(seconds: 8),
+      );
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map) {
+          final List<Map<String, dynamic>> list = [];
+          decoded.forEach((k, v) {
+            if (v is Map) {
+              list.add(Map<String, dynamic>.from(v)..['_key'] = k.toString());
+            }
+          });
+          list.sort((a, b) {
+            final num bTime = _parseTimestampNum(b['created_at'] ?? b['timestamp']);
+            final num aTime = _parseTimestampNum(a['created_at'] ?? a['timestamp']);
+            return bTime.compareTo(aTime);
+          });
+          return list;
+        }
+        return [];
+      }
+    } catch (_) {}
+
+    // 2. Fallback to Firebase RTDB SDK
     try {
       final snap = await FirebaseDatabase.instance
           .ref('vijaya_holding/stock_logs')
           .orderByChild('item_key')
-          .equalTo(itemKey)
-          .once();
+          .equalTo(cleanKey)
+          .once()
+          .timeout(const Duration(seconds: 8));
       final val = snap.snapshot.value;
       if (val is Map) {
         final List<Map<String, dynamic>> list = [];
@@ -192,9 +231,9 @@ class StockLogHelper {
           }
         });
         list.sort((a, b) {
-          final bTime = b['created_at'] ?? b['timestamp'] ?? 0;
-          final aTime = a['created_at'] ?? a['timestamp'] ?? 0;
-          return (bTime as num).compareTo(aTime as num);
+          final num bTime = _parseTimestampNum(b['created_at'] ?? b['timestamp']);
+          final num aTime = _parseTimestampNum(a['created_at'] ?? a['timestamp']);
+          return bTime.compareTo(aTime);
         });
         return list;
       }
@@ -204,7 +243,7 @@ class StockLogHelper {
 
   /// Atomically applies a Stock IN or Stock OUT change to `vijaya_holding/items/$itemKey`
   /// using a Firebase RTDB transaction so concurrent edits never overwrite each other,
-  /// and Stock OUT can never push inventory below 0.
+  /// and Stock OUT respects other users' active reservations and never pushes inventory below 0.
   static Future<StockMovementResult> applyStockMovement({
     required String itemKey,
     required String itemName,
@@ -219,7 +258,20 @@ class StockLogHelper {
     String? customUser,
     bool needAdminApproval = false,
     String? adminApprovalComment,
+    String? reservationSessionId,
   }) async {
+    if (!FirebaseAuthHelper.canStockInOut) {
+      return StockMovementResult(
+        success: false,
+        itemKey: itemKey,
+        itemName: itemName,
+        sku: sku,
+        previousQty: 0,
+        newQty: 0,
+        errorMessage: FirebaseAuthHelper.stockInOutPermissionError,
+      );
+    }
+
     if (qty <= 0) {
       return StockMovementResult(
         success: false,
@@ -235,7 +287,17 @@ class StockLogHelper {
     final String user = (customUser != null && customUser.trim().isNotEmpty)
         ? customUser.trim()
         : getCurrentUserName();
+    final String userId = getCurrentUserId();
     final itemRef = FirebaseDatabase.instance.ref('vijaya_holding/items').child(itemKey);
+
+    // Check active soft-lock reservations held by OTHER users before deducting Stock OUT
+    StockReservationSummary otherReservations = StockReservationSummary.empty;
+    if (!isStockIn) {
+      otherReservations = await StockReservationHelper.getItemReservationsOnce(
+        itemKey,
+        excludeSessionId: reservationSessionId,
+      );
+    }
 
     int prevQty = 0;
     int updatedQty = 0;
@@ -264,11 +326,19 @@ class StockLogHelper {
                   ) ??
                   0;
 
-              if (!isStockIn && qty > currentQty) {
-                prevQty = currentQty;
-                abortReason =
-                    'Insufficient stock (available: $currentQty, requested: $qty)';
-                return Transaction.abort();
+              if (!isStockIn) {
+                final int availableQty =
+                    StockReservationHelper.effectiveAvailableQty(
+                  dbQty: currentQty,
+                  reservedQty: otherReservations.otherReservedQty,
+                );
+                if (qty > availableQty) {
+                  prevQty = currentQty;
+                  abortReason = otherReservations.hasOtherReservations
+                      ? 'Insufficient stock (available: $availableQty, ${otherReservations.otherReservedQty} reserved by ${otherReservations.reservedByLabel}, requested: $qty)'
+                      : 'Insufficient stock (available: $currentQty, requested: $qty)';
+                  return Transaction.abort();
+                }
               }
 
               final int nextQty =
@@ -281,6 +351,9 @@ class StockLogHelper {
               map['itemQuantity'] = nextQty;
               map['updated_at'] = nowMs;
               map['updated_by'] = user;
+              if (userId.isNotEmpty) {
+                map['updated_by_uid'] = userId;
+              }
 
               if (needAdminApproval) {
                 map['need_admin_approval'] = true;
@@ -321,8 +394,11 @@ class StockLogHelper {
           location: location,
           referenceNo: referenceNo,
           user: user,
+          userId: userId,
           needAdminApproval: needAdminApproval,
           adminApprovalComment: adminApprovalComment,
+          reservationSessionId: reservationSessionId,
+          otherReservations: otherReservations,
         );
       }
 
@@ -335,6 +411,15 @@ class StockLogHelper {
           previousQty: 0,
           newQty: 0,
           errorMessage: 'Item no longer exists in database',
+        );
+      }
+
+      // Release this session's reservation right after the real DB deduction commits
+      if (reservationSessionId != null &&
+          reservationSessionId.trim().isNotEmpty) {
+        await StockReservationHelper.releaseReservation(
+          itemKey: itemKey,
+          sessionId: reservationSessionId,
         );
       }
 
@@ -374,8 +459,11 @@ class StockLogHelper {
         location: location,
         referenceNo: referenceNo,
         user: user,
+        userId: userId,
         needAdminApproval: needAdminApproval,
         adminApprovalComment: adminApprovalComment,
+        reservationSessionId: reservationSessionId,
+        otherReservations: otherReservations,
       );
     }
   }
@@ -392,8 +480,11 @@ class StockLogHelper {
     String? location,
     String? referenceNo,
     required String user,
+    String userId = '',
     bool needAdminApproval = false,
     String? adminApprovalComment,
+    String? reservationSessionId,
+    StockReservationSummary otherReservations = StockReservationSummary.empty,
   }) async {
     int prevQty = 0;
     try {
@@ -433,17 +524,24 @@ class StockLogHelper {
             (map['quantity'] ?? map['itemQuantity'] ?? '0').toString(),
           ) ??
           0;
-      if (!isStockIn && qty > prevQty) {
-        return StockMovementResult(
-          success: false,
-          itemKey: itemKey,
-          itemName: itemName,
-          sku: sku,
-          previousQty: prevQty,
-          newQty: prevQty,
-          errorMessage:
-              'Insufficient stock (available: $prevQty, requested: $qty)',
+      if (!isStockIn) {
+        final int availableQty = StockReservationHelper.effectiveAvailableQty(
+          dbQty: prevQty,
+          reservedQty: otherReservations.otherReservedQty,
         );
+        if (qty > availableQty) {
+          return StockMovementResult(
+            success: false,
+            itemKey: itemKey,
+            itemName: itemName,
+            sku: sku,
+            previousQty: prevQty,
+            newQty: prevQty,
+            errorMessage: otherReservations.hasOtherReservations
+                ? 'Insufficient stock (available: $availableQty, ${otherReservations.otherReservedQty} reserved by ${otherReservations.reservedByLabel}, requested: $qty)'
+                : 'Insufficient stock (available: $prevQty, requested: $qty)',
+          );
+        }
       }
 
       final int nextQty = isStockIn ? (prevQty + qty) : (prevQty - qty);
@@ -453,6 +551,7 @@ class StockLogHelper {
         'itemQuantity': nextQty,
         'updated_at': nowMs,
         'updated_by': user,
+        if (userId.isNotEmpty) 'updated_by_uid': userId,
         if (needAdminApproval) ...{
           'need_admin_approval': true,
           'admin_approval_comment': (adminApprovalComment ?? '').trim(),
@@ -477,6 +576,14 @@ class StockLogHelper {
           newQty: prevQty,
           errorMessage:
               'Failed to update stock in database (HTTP ${patchResp.statusCode})',
+        );
+      }
+
+      if (reservationSessionId != null &&
+          reservationSessionId.trim().isNotEmpty) {
+        await StockReservationHelper.releaseReservation(
+          itemKey: itemKey,
+          sessionId: reservationSessionId,
         );
       }
 

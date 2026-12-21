@@ -1,14 +1,11 @@
-import 'package:firebase_messaging/firebase_messaging.dart';
-//import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:localstorage/localstorage.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
-import 'package:qfix_nitmo_new/api/apiService.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
-import 'package:qfix_nitmo_new/screens/homeScreen/homeScreen.dart';
-import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
+import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
 
 class TabletLogin extends StatefulWidget {
   const TabletLogin({super.key});
@@ -19,40 +16,28 @@ class TabletLogin extends StatefulWidget {
 
 class _TabletLoginState extends State<TabletLogin>
     with SingleTickerProviderStateMixin {
-  final LocalStorage storage = LocalStorage('qfix');
   final formKey = GlobalKey<FormState>();
 
-  late FirebaseMessaging messaging;
   bool _obscureTextPassword = true;
   AnimationController? _animationController;
-  TextEditingController emailController = TextEditingController();
-  TextEditingController passwordController = TextEditingController();
-  bool _validate = false;
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
   String errorMsg = "";
-  APIService apiServer = APIService();
   bool loader = false;
+
   @override
   void initState() {
     super.initState();
     _animationController = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 2000));
-    setFirebaseToken();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-  }
-
-  setFirebaseToken() async {
-    messaging = FirebaseMessaging.instance;
-    // await storage.ready.then((_) => {
-    messaging.getToken().then((value) {
-      // print('messaging token ${value}');
-      storage.setItem('messageToken', value);
-    });
-    // });
   }
 
   @override
   void dispose() {
     _animationController!.dispose();
+    emailController.dispose();
+    passwordController.dispose();
     super.dispose();
   }
 
@@ -68,27 +53,29 @@ class _TabletLoginState extends State<TabletLogin>
         animationController: _animationController,
         child: TextFormField(
           validator: (val) {
-            if (val!.isNotEmpty) {
-              return null;
-            } else {
-              return AppLocalizations.of(context)!.errorUsername;
+            final v = (val ?? '').trim();
+            if (v.isEmpty) {
+              return 'Please enter your email address';
             }
+            if (!v.contains('@') || !v.contains('.')) {
+              return AppLocalizations.of(context)!.errorEmail;
+            }
+            return null;
           },
           onChanged: (_) {
-            setState(() {
-              errorMsg = "";
-              _validate = false;
-            });
+            if (errorMsg.isNotEmpty) {
+              setState(() => errorMsg = "");
+            }
           },
           controller: emailController,
           keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
           decoration: InputDecoration(
             errorStyle: const TextStyle(fontSize: 18),
             contentPadding: EdgeInsets.symmetric(
               vertical: MediaQuery.of(context).size.height / 60,
               horizontal: MediaQuery.of(context).size.height / 60,
             ),
-
             hintStyle: TextStyle(
                 color: ColorsRes.purpalColor,
                 fontSize: 18,
@@ -114,9 +101,8 @@ class _TabletLoginState extends State<TabletLogin>
                 width: 1,
               ),
             ),
-            labelText:
-                AppLocalizations.of(context)!.username, //StringsRes.emailText,
-            hintText: "", //StringsRes.emailAddressText,
+            labelText: 'Email',
+            hintText: 'user@wijayaholding.com',
           ),
         ),
       ),
@@ -135,21 +121,21 @@ class _TabletLoginState extends State<TabletLogin>
         animationController: _animationController,
         child: TextFormField(
           validator: (val) {
-            if (val!.isNotEmpty) {
+            if (val != null && val.isNotEmpty) {
               return null;
-            } else {
-              return AppLocalizations.of(context)!.errorPassword;
             }
+            return AppLocalizations.of(context)!.errorPassword;
           },
           onChanged: (_) {
-            setState(() {
-              errorMsg = "";
-              _validate = false;
-            });
+            if (errorMsg.isNotEmpty) {
+              setState(() => errorMsg = "");
+            }
           },
+          onFieldSubmitted: (_) => login(),
           obscureText: _obscureTextPassword,
           controller: passwordController,
           keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.done,
           decoration: InputDecoration(
             errorStyle: const TextStyle(fontSize: 18),
             contentPadding: EdgeInsets.symmetric(
@@ -201,36 +187,34 @@ class _TabletLoginState extends State<TabletLogin>
     );
   }
 
-  checkEmailValidate() {
-    bool emailValid = RegExp(r'^.+@[a-zA-Z]+\.{1}[a-zA-Z]+(\.{0,1}[a-zA-Z]+)$')
-        .hasMatch(emailController.text);
+  Future<void> login() async {
+    if (loader) return;
+    if (!formKey.currentState!.validate()) return;
+
+    FocusScope.of(context).unfocus();
     setState(() {
-      errorMsg = AppLocalizations.of(context)!.errorEmail;
-      _validate = !emailValid;
+      loader = true;
+      errorMsg = "";
     });
-  }
 
-  login() async {
-    if (formKey.currentState!.validate()) {
+    final result = await FirebaseAuthHelper.signInWithEmailAndPassword(
+      email: emailController.text.trim(),
+      password: passwordController.text,
+    );
+
+    if (!mounted) return;
+
+    if (result.success) {
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        DashScreen.routeName,
+        (route) => false,
+      );
+    } else {
       setState(() {
-        loader = true;
+        loader = false;
+        errorMsg = result.errorMessage ?? 'Sign in failed. Please try again.';
       });
-      // checkEmailValidate();
-      if (!_validate) {
-        setState(() {
-          errorMsg = "";
-        });
-        var log = await apiServer.login(
-            emailController.text, passwordController.text);
-
-        if (log) {
-          Navigator.popAndPushNamed(context, HomeScreen.routeName);
-        } else {
-          setState(() {
-            loader = false;
-          });
-        }
-      }
     }
   }
 
@@ -247,28 +231,7 @@ class _TabletLoginState extends State<TabletLogin>
           appBar: AppBar(
             backgroundColor: ColorsRes.backgroundColor,
             shadowColor: Colors.transparent,
-            leading: SlideAnimation(
-              position: 1,
-              itemCount: 8,
-              slideDirection: SlideDirection.fromTop,
-              animationController: _animationController,
-              child: GestureDetector(
-                onTap: () {
-                  Navigator.popAndPushNamed(context, LandingScreen.routeName);
-                },
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    left: MediaQuery.of(context).size.width / 40,
-                    top: MediaQuery.of(context).size.width / 65,
-                  ),
-                  child: Icon(
-                    Icons.close,
-                    color: ColorsRes.purpalColor,
-                    size: 50.0,
-                  ),
-                ),
-              ),
-            ),
+            automaticallyImplyLeading: false,
           ),
           body: SingleChildScrollView(
             child: Column(
@@ -283,18 +246,13 @@ class _TabletLoginState extends State<TabletLogin>
                           top: MediaQuery.of(context).size.height / 10,
                         ),
                         decoration: BoxDecoration(
-                          borderRadius: const BorderRadius.only(
-                              topLeft: Radius.circular(10),
-                              topRight: Radius.circular(10),
-                              bottomLeft: Radius.circular(10),
-                              bottomRight: Radius.circular(10)),
+                          borderRadius: const BorderRadius.all(Radius.circular(10)),
                           boxShadow: [
                             BoxShadow(
                               color: Colors.grey.withOpacity(0.5),
                               spreadRadius: 5,
                               blurRadius: 7,
-                              offset:
-                                  const Offset(0, 3), // changes position of shadow
+                              offset: const Offset(0, 3),
                             ),
                           ],
                         ),
@@ -316,30 +274,75 @@ class _TabletLoginState extends State<TabletLogin>
                             itemCount: 10,
                             slideDirection: SlideDirection.fromRight,
                             animationController: _animationController,
-                            child: Text(
-                              AppLocalizations.of(context)!.login,
-                              textAlign: TextAlign.start,
-                              style: TextStyle(
-                                color: ColorsRes.purpalColor,
-                                fontSize: 28,
-                                fontWeight: FontWeight.normal,
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  AppLocalizations.of(context)!.login,
+                                  textAlign: TextAlign.start,
+                                  style: TextStyle(
+                                    color: ColorsRes.purpalColor,
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.normal,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Wijaya Holding Inventory',
+                                  style: TextStyle(
+                                    color: ColorsRes.warmGreyColor,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-                      SizedBox(height: MediaQuery.of(context).size.height / 20),
+                      SizedBox(height: MediaQuery.of(context).size.height / 25),
+                      if (errorMsg.isNotEmpty)
+                        Container(
+                          width: double.infinity,
+                          margin: EdgeInsets.symmetric(
+                            horizontal: MediaQuery.of(context).size.width / 12,
+                            vertical: 8,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.red.shade200),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.error_outline,
+                                  color: Colors.red.shade700, size: 22),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  errorMsg,
+                                  style: TextStyle(
+                                    color: Colors.red.shade800,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       showEmail(),
-                      const SizedBox(
-                        height: 1,
-                      ),
+                      const SizedBox(height: 1),
                       showPassword(),
                       SizedBox(height: MediaQuery.of(context).size.height / 60),
                       GestureDetector(
-                        onTap: () async {
-                          await apiServer.showToast(
-                              AppLocalizations.of(context)!
-                                  .contactAdministrator);
+                        onTap: () {
+                          Fluttertoast.showToast(
+                            msg: AppLocalizations.of(context)!.contactAdministrator,
+                            toastLength: Toast.LENGTH_LONG,
+                          );
                         },
                         child: SlideAnimation(
                           position: 5,
@@ -374,19 +377,15 @@ class _TabletLoginState extends State<TabletLogin>
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
                               loader
-                                  ? Container(
-                                      child: const Center(
-                                        child: CircularProgressIndicator(
-                                          valueColor:
-                                              AlwaysStoppedAnimation<Color>(
-                                                  Colors.blue),
-                                        ),
+                                  ? const Center(
+                                      child: CircularProgressIndicator(
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                                Colors.blue),
                                       ),
                                     )
                                   : const SizedBox(),
-                              const SizedBox(
-                                width: 20,
-                              ),
+                              const SizedBox(width: 20),
                               SlideAnimation(
                                 position: 6,
                                 itemCount: 10,
@@ -395,9 +394,7 @@ class _TabletLoginState extends State<TabletLogin>
                                 child: Align(
                                   alignment: Alignment.topRight,
                                   child: GestureDetector(
-                                    onTap: () {
-                                      login();
-                                    },
+                                    onTap: loader ? null : login,
                                     child: Container(
                                       margin: EdgeInsets.only(
                                           right: MediaQuery.of(context)

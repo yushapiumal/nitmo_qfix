@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
+import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/screens/aboutScreen/aboutScreen.dart';
 import 'package:qfix_nitmo_new/screens/addNewCsrScreen/addNewCsrScreen.dart';
 import 'package:qfix_nitmo_new/screens/attendanceScreen/attendanceScreen.dart';
 import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
-import 'package:qfix_nitmo_new/screens/landingScreen/landingScreen.dart';
+import 'package:qfix_nitmo_new/screens/loginScreen/loginScreen.dart';
 import 'package:qfix_nitmo_new/screens/manageStoreScreen/checkStoreScreen.dart';
 import 'package:qfix_nitmo_new/screens/profileScreen/profileScreen.dart';
 import 'package:qfix_nitmo_new/screens/quatation/quatation.dart';
@@ -32,53 +34,54 @@ class _CustomDrawerState extends State<CustomDrawer> {
   bool checkStoreAccess = false;
   bool addItemAccess = false;
   bool attendance = false;
+
   @override
   void initState() {
     super.initState();
 
-    storage.ready.then((_) => {
-          setState(() {
-            myId = storage.getItem('sId');
-            myName = storage.getItem('name');
-          }),
+    storage.ready.then((_) {
+      if (!mounted) return;
+      final role = FirebaseAuthHelper.currentRole;
+      final resolvedName = FirebaseAuthHelper.currentUserName.isNotEmpty
+          ? FirebaseAuthHelper.currentUserName
+          : (storage.getItem('name') ?? 'User').toString();
+      final resolvedRoleLabel = role.displayLabel;
 
-          //'tech' => 'Technician',
-          //'cro' => 'Customer Relations',
-          //'admin' => 'Admin',
-          //'stk_control' => 'Stock Control'
-          if (storage.getItem('role') == 'admin')
-            {
-              setState(() {
-                ginAccess = true;
-                grnAccess = true;
-                checkStoreAccess = true;
-                addItemAccess = true;
-                attendance = true;
-              }),
-            },
+      setState(() {
+        myName = resolvedName;
+        myId = resolvedRoleLabel;
+        ginAccess = role.canStockInOut;
+        grnAccess = role.canStockInOut;
+        checkStoreAccess = true;
+        addItemAccess = role.canAddEditItems;
+        attendance = role == UserRole.admin;
+      });
+    });
+  }
 
-          if (storage.getItem('role') == 'stk_control')
-            {
-              setState(() {
-                ginAccess = true;
-                grnAccess = true;
-                checkStoreAccess = true;
-                addItemAccess = true;
-                attendance = false;
-              }),
-            },
+  void _openStockInOut(BuildContext context) {
+    if (!FirebaseAuthHelper.canStockInOut) {
+      Navigator.pop(context);
+      Fluttertoast.showToast(
+        msg: FirebaseAuthHelper.stockInOutPermissionError,
+        toastLength: Toast.LENGTH_LONG,
+        backgroundColor: Colors.red.shade700,
+        textColor: Colors.white,
+      );
+      return;
+    }
+    Navigator.pop(context);
+    Navigator.pushNamed(context, StockInOutScreen.routeName);
+  }
 
-          if (storage.getItem('role') == 'tech')
-            {
-              setState(() {
-                ginAccess = false;
-                grnAccess = false;
-                checkStoreAccess = true;
-                addItemAccess = false;
-                attendance = false;
-              }),
-            },
-        });
+  Future<void> _performLogout(BuildContext context) async {
+    await FirebaseAuthHelper.signOut();
+    if (!context.mounted) return;
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      LoginScreen.routeName,
+      (route) => false,
+    );
   }
 
   @override
@@ -99,9 +102,9 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   style: const TextStyle(fontSize: 18, color: Colors.black),
                 ),
                 accountEmail: Text(
-                 "${AppLocalizations.of(context)!.sid} : $myId",
+                  "Role : $myId",
                   style: const TextStyle(
-                      fontSize: 18,
+                      fontSize: 16,
                       color: Colors.black,
                       fontWeight: FontWeight.w500),
                 ),
@@ -133,15 +136,6 @@ class _CustomDrawerState extends State<CustomDrawer> {
                     ),
                   ),
                 ),
-                //  CircleAvatar(
-                //   radius: 40,
-                //   backgroundColor: Colors.cyan[100],
-                //   child: Image.asset(
-                //     'assets/img/avatar1.png',
-                //     fit: BoxFit.cover,
-                //     width: 48,
-                //   ),
-                // ),
               ),
               ListTile(
                   leading: const Icon(Icons.dashboard_outlined,
@@ -155,10 +149,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   leading: const Icon(Icons.swap_vert_circle_outlined,
                       color: Colors.black),
                   title: const Text("Stock In / Out"),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.pushNamed(context, StockInOutScreen.routeName);
-                  }),
+                  onTap: () => _openStockInOut(context)),
               ListTile(
                   leading: const Icon(Icons.add,
                       color: Colors.black),
@@ -167,9 +158,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                     Navigator.popAndPushNamed(
                         context, AddNewCSRScreen.routeName);
                   }),
-             
-          
-                  ListTile(
+              ListTile(
                   leading: const Icon(Icons.store, color: Colors.black),
                   title: const Text("Quotation/Invoice"),
                   onTap: () {
@@ -180,7 +169,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                       apiService.showToast(
                           AppLocalizations.of(context)!.permissionError);
                     }
-                  }),       
+                  }),
               ListTile(
                   leading: const Icon(Icons.store, color: Colors.black),
                   title: Text(AppLocalizations.of(context)!.inventoryControl),
@@ -226,23 +215,20 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   onTap: () {
                     showDialog(
                       context: context,
-                      builder: (context) => AlertDialog(
+                      builder: (dialogCtx) => AlertDialog(
                         title:
                             Text(AppLocalizations.of(context)!.areyousure),
                         content: Text(
                             AppLocalizations.of(context)!.doyouwantlogout),
                         actions: <Widget>[
                           TextButton(
-                            onPressed: () => Navigator.pop(
-                                context), // Navigator.of(context).pop(false),
+                            onPressed: () => Navigator.pop(dialogCtx),
                             child: Text(AppLocalizations.of(context)!.no),
                           ),
                           TextButton(
-                            // onPressed: () => Navigator.of(context).pop(true),
-                            onPressed: () {
-                              storage.clear();
-                              Navigator.popAndPushNamed(
-                                  context, LandingScreen.routeName);
+                            onPressed: () async {
+                              Navigator.pop(dialogCtx);
+                              await _performLogout(context);
                             },
                             child: Text(AppLocalizations.of(context)!.yes),
                           ),
@@ -264,9 +250,9 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   style: const TextStyle(fontSize: 20, color: Colors.black),
                 ),
                 accountEmail: Text(
-                  "S.ID : $myId",
+                  "Role : $myId",
                   style: const TextStyle(
-                      fontSize: 20,
+                      fontSize: 18,
                       color: Colors.black,
                       fontWeight: FontWeight.w500),
                 ),
@@ -327,10 +313,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                       fontSize: 18,
                     ),
                   ),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.pushNamed(context, StockInOutScreen.routeName);
-                  }),
+                  onTap: () => _openStockInOut(context)),
               ListTile(
                   leading: const Icon(
                     Icons.person_pin_circle_rounded,
@@ -347,27 +330,6 @@ class _CustomDrawerState extends State<CustomDrawer> {
                     Navigator.popAndPushNamed(
                         context, AddNewCSRScreen.routeName);
                   }),
-              // ListTile(
-              //     leading: const Icon(
-              //       Icons.store,
-              //       color: Colors.black,
-              //       size: 35,
-              //     ),
-              //     title: Text(
-              //       AppLocalizations.of(context)!.inventoryControl,
-              //       style: const TextStyle(
-              //         fontSize: 18,
-              //       ),
-              //     ),
-              //     onTap: () {
-              //       if (checkStoreAccess) {
-              //         Navigator.popAndPushNamed(
-              //             context, CheckStoreScreen.routeName);
-              //       } else {
-              //         apiService.showToast(
-              //             AppLocalizations.of(context)!.permissionError);
-              //       }
-              //     }),
               ListTile(
                   leading: const Icon(
                     Icons.access_time_outlined,
@@ -383,7 +345,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   onTap: () {
                     if (attendance) {
                       Navigator.popAndPushNamed(
-                          context,AttendanceScreen.routeName);
+                          context, AttendanceScreen.routeName);
                     } else {
                       apiService.showToast(
                           AppLocalizations.of(context)!.permissionError);
@@ -436,23 +398,19 @@ class _CustomDrawerState extends State<CustomDrawer> {
                   onTap: () {
                     showDialog(
                       context: context,
-                      builder: (context) => AlertDialog(
-                        title:
-                             Text(AppLocalizations.of(context)!.areyousure),
-                        content:  Text(
+                      builder: (dialogCtx) => AlertDialog(
+                        title: Text(AppLocalizations.of(context)!.areyousure),
+                        content: Text(
                             AppLocalizations.of(context)!.doyouwantlogout),
                         actions: <Widget>[
                           TextButton(
-                            onPressed: () => Navigator.pop(
-                                context), // Navigator.of(context).pop(false),
-                            child:  Text(AppLocalizations.of(context)!.no),
+                            onPressed: () => Navigator.pop(dialogCtx),
+                            child: Text(AppLocalizations.of(context)!.no),
                           ),
                           TextButton(
-                            // onPressed: () => Navigator.of(context).pop(true),
-                            onPressed: () {
-                              storage.clear();
-                              Navigator.popAndPushNamed(
-                                  context, LandingScreen.routeName);
+                            onPressed: () async {
+                              Navigator.pop(dialogCtx);
+                              await _performLogout(context);
                             },
                             child: Text(AppLocalizations.of(context)!.yes),
                           ),

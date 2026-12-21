@@ -90,6 +90,7 @@ let pageSize = parseInt(localStorage.getItem('wijaya_dashboard_page_size'), 10) 
 let currentMainTab = 'catalog';
 let pendingDeleteItemKey = null;
 let activityLogs = [];
+let stockLogs = [];
 let computedActivityEvents = [];
 let filteredActivityEvents = [];
 let dailyActivityGroups = [];
@@ -99,21 +100,196 @@ let selectedActivityDate = 'ALL';
 let activitySearchQuery = '';
 let activityCurrentPage = 1;
 let activityPageSize = 25;
+let stockMovementsLimit = 50;
+let stockMovementsFilter = 'ALL';
 
 // --------------------------------------------------------------------------
-// FIREBASE AUTHENTICATION
+// FIREBASE AUTHENTICATION & ROLE-BASED USER MANAGEMENT
 // --------------------------------------------------------------------------
+let currentUserProfile = null;
+let allUsersList = [];
+let usersListenerAttached = false;
+let secondaryAuthApp = null;
+
+function normalizeUserRole(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (s === 'admin' || s === 'administrator') return 'admin';
+  if (s === 'stock_manager' || s === 'stockmanager' || s === 'stk_control' || s === 'manager') {
+    return 'stock_manager';
+  }
+  return 'staff';
+}
+
+function getRoleDisplayLabel(role) {
+  const r = normalizeUserRole(role);
+  if (r === 'admin') return 'Admin';
+  if (r === 'stock_manager') return 'Stock Manager';
+  return 'Staff';
+}
+
+function getAuthenticatedUserName() {
+  if (currentUserProfile && currentUserProfile.username) {
+    return String(currentUserProfile.username).trim();
+  }
+  if (firebaseAuth && firebaseAuth.currentUser) {
+    const u = firebaseAuth.currentUser;
+    if (u.displayName && u.displayName.trim()) return u.displayName.trim();
+    if (u.email && u.email.includes('@')) return u.email.split('@')[0];
+  }
+  return 'User';
+}
+
+function getAuthenticatedUserId() {
+  if (currentUserProfile && currentUserProfile.uid) {
+    return String(currentUserProfile.uid).trim();
+  }
+  if (firebaseAuth && firebaseAuth.currentUser) {
+    return firebaseAuth.currentUser.uid;
+  }
+  return '';
+}
+
+function getAuthenticatedUserRole() {
+  return normalizeUserRole(currentUserProfile?.role || 'staff');
+}
+
+function isCurrentUserAdmin() {
+  return getAuthenticatedUserRole() === 'admin';
+}
+
+function canCurrentUserStockInOut() {
+  const r = getAuthenticatedUserRole();
+  return r === 'admin' || r === 'stock_manager';
+}
+
+function canCurrentUserDeleteItems() {
+  const r = getAuthenticatedUserRole();
+  return r === 'admin' || r === 'stock_manager';
+}
+
+function getUserInitials(name) {
+  const clean = String(name || 'U').trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase() || 'US';
+}
+
+function applyUserProfileToHeaderAndNav() {
+  const name = getAuthenticatedUserName();
+  const role = getAuthenticatedUserRole();
+  const roleLabel = getRoleDisplayLabel(role);
+  const isAdmin = role === 'admin';
+
+  const initEl = document.getElementById('headerUserInitials');
+  const nameEl = document.getElementById('headerUserName');
+  const roleEl = document.getElementById('headerUserRole');
+  if (initEl) initEl.textContent = getUserInitials(name);
+  if (nameEl) nameEl.textContent = name;
+  if (roleEl) roleEl.textContent = roleLabel;
+
+  const navUsers = document.getElementById('navTabUsers');
+  const mobUsers = document.getElementById('mobileNavTabUsers');
+  if (navUsers) navUsers.classList.toggle('hidden', !isAdmin);
+  if (mobUsers) mobUsers.classList.toggle('hidden', !isAdmin);
+
+  if (!isAdmin && currentMainTab === 'users') {
+    switchMainTab('catalog');
+  }
+}
+
+async function loadOrBootstrapWebUserProfile(user) {
+  if (!user) return null;
+  let profile = null;
+  try {
+    if (firebaseDb) {
+      const snap = await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).once('value');
+      if (snap.exists()) {
+        profile = snap.val();
+      } else {
+        const allSnap = await firebaseDb.ref('vijaya_holding/users').limitToFirst(1).once('value');
+        if (!allSnap.exists()) {
+          const email = String(user.email || '').trim();
+          const username = (user.displayName && user.displayName.trim())
+            ? user.displayName.trim()
+            : (email.includes('@') ? email.split('@')[0] : 'Admin');
+          const now = Date.now();
+          profile = {
+            uid: user.uid,
+            username: username,
+            email: email,
+            role: 'admin',
+            active: true,
+            created_at: now,
+            updated_at: now,
+            created_by: username,
+            updated_by: username,
+          };
+          await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).set(profile);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to load user profile:", err);
+  }
+
+  if (!profile || typeof profile !== 'object') return null;
+
+  return {
+    uid: String(profile.uid || user.uid).trim(),
+    username: String(profile.username || profile.user_name || profile.name || user.email?.split('@')[0] || 'User').trim(),
+    email: String(profile.email || user.email || '').trim(),
+    role: normalizeUserRole(profile.role),
+    active: profile.active !== false,
+  };
+}
+
+function attachUsersListener() {
+  if (!firebaseDb || !isCurrentUserAdmin() || usersListenerAttached) return;
+  usersListenerAttached = true;
+  firebaseDb.ref('vijaya_holding/users').on('value', (snap) => {
+    const val = snap.val();
+    const list = [];
+    if (val && typeof val === 'object') {
+      Object.entries(val).forEach(([uid, u]) => {
+        if (u && typeof u === 'object') {
+          list.push({
+            uid: String(u.uid || uid),
+            username: String(u.username || u.name || 'User').trim(),
+            email: String(u.email || '').trim(),
+            role: normalizeUserRole(u.role),
+            active: u.active !== false,
+            created_at: u.created_at || 0,
+            updated_at: u.updated_at || 0,
+          });
+        }
+      });
+    }
+    list.sort((a, b) => a.username.localeCompare(b.username));
+    allUsersList = list;
+    const countBadge = document.getElementById('navUsersCount');
+    if (countBadge) countBadge.textContent = String(list.length);
+    if (currentMainTab === 'users') {
+      renderUsersTable();
+    }
+  });
+}
+
 function detachRealtimeListeners() {
   if (!firebaseDb) return;
   try {
     const path = window.currentDbPath || 'vijaya_holding/items';
     firebaseDb.ref(path).off();
     firebaseDb.ref('vijaya_holding/activity_logs').off();
+    firebaseDb.ref('vijaya_holding/stock_logs').off();
+    firebaseDb.ref('vijaya_holding/users').off();
     firebaseDb.ref('.info/connected').off();
   } catch (e) {
     console.warn("Error detaching RTDB listeners:", e);
   }
   realtimeListenersAttached = false;
+  usersListenerAttached = false;
   dashboardInitializedForUid = null;
 }
 
@@ -123,13 +299,38 @@ function checkAuthOnLoad() {
     return;
   }
 
-  firebaseAuth.onAuthStateChanged((user) => {
+  firebaseAuth.onAuthStateChanged(async (user) => {
     if (user && !user.isAnonymous) {
       if (dashboardInitializedForUid !== user.uid) {
+        const profile = await loadOrBootstrapWebUserProfile(user);
+        if (!profile || !profile.active) {
+          const errMsg = profile && !profile.active
+            ? "Your account has been disabled. Please contact your Administrator."
+            : "No active Wijaya Holding account profile found. Please contact your Administrator.";
+          try { await firebaseAuth.signOut(); } catch (_) {}
+          currentUserProfile = null;
+          detachRealtimeListeners();
+          showLogin();
+          const alertBox = document.getElementById('loginAlert');
+          const alertText = document.getElementById('loginAlertText');
+          if (alertBox && alertText) {
+            alertText.textContent = errMsg;
+            alertBox.classList.remove('hidden');
+            lucide.createIcons();
+          }
+          return;
+        }
+        currentUserProfile = profile;
         dashboardInitializedForUid = user.uid;
+        applyUserProfileToHeaderAndNav();
         showDashboard();
+        if (profile.role === 'admin') {
+          attachUsersListener();
+        }
       }
     } else {
+      currentUserProfile = null;
+      allUsersList = [];
       detachRealtimeListeners();
       showLogin();
     }
@@ -175,9 +376,20 @@ async function handleLogin(e) {
   }
 
   try {
-    await firebaseAuth.signInWithEmailAndPassword(email, pass);
+    const cred = await firebaseAuth.signInWithEmailAndPassword(email, pass);
     if (passInput) passInput.value = '';
-    showToast("Signed in successfully as Administrator", "success");
+    const profile = await loadOrBootstrapWebUserProfile(cred.user);
+    if (!profile || !profile.active) {
+      await firebaseAuth.signOut();
+      const errMsg = profile && !profile.active
+        ? "Your account has been disabled. Please contact your Administrator."
+        : "No active account profile found for this email. Contact Administrator.";
+      alertText.textContent = errMsg;
+      alertBox.classList.remove('hidden');
+      lucide.createIcons();
+      return;
+    }
+    showToast(`Signed in as ${profile.username} (${getRoleDisplayLabel(profile.role)})`, "success");
   } catch (err) {
     let msg = "Invalid email or password. Please check your credentials.";
     if (err && err.code === 'auth/too-many-requests') {
@@ -185,7 +397,7 @@ async function handleLogin(e) {
     } else if (err && err.code === 'auth/network-request-failed') {
       msg = "Network error. Please check your internet connection.";
     } else if (err && err.code === 'auth/user-disabled') {
-      msg = "This admin account has been disabled.";
+      msg = "This account has been disabled.";
     } else if (err && err.code === 'auth/operation-not-allowed') {
       msg = "Email/Password sign-in is not enabled in Firebase Console yet.";
     }
@@ -204,6 +416,8 @@ async function handleLogin(e) {
 async function handleLogout() {
   if (confirm("Are you sure you want to sign out from Wijaya Holding Dashboard?")) {
     detachRealtimeListeners();
+    currentUserProfile = null;
+    allUsersList = [];
     try {
       if (firebaseAuth) {
         await firebaseAuth.signOut();
@@ -228,6 +442,294 @@ function togglePasswordVisibility() {
     eyeIcon.setAttribute('data-lucide', 'eye');
   }
   lucide.createIcons();
+}
+
+// --------------------------------------------------------------------------
+// ADMIN-ONLY USER MANAGEMENT UI & CRUD
+// --------------------------------------------------------------------------
+function renderUsersTable() {
+  const tbody = document.getElementById('usersTableBody');
+  if (!tbody) return;
+
+  if (!isCurrentUserAdmin()) {
+    tbody.innerHTML = `<tr><td colspan="5" class="text-center py-8 text-red-500 font-semibold">Admin access required.</td></tr>`;
+    return;
+  }
+
+  const query = (document.getElementById('usersSearchInput')?.value || '').trim().toLowerCase();
+  const roleFilter = document.getElementById('usersRoleFilter')?.value || 'ALL';
+
+  const filtered = allUsersList.filter((u) => {
+    if (roleFilter !== 'ALL' && u.role !== roleFilter) return false;
+    if (query) {
+      const hay = `${u.username} ${u.email} ${getRoleDisplayLabel(u.role)}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="text-center py-8 text-slate-400">No matching users found.</td></tr>`;
+    return;
+  }
+
+  const myUid = getAuthenticatedUserId();
+  let html = '';
+  filtered.forEach((u) => {
+    const isMe = u.uid === myUid;
+    const roleBadge = u.role === 'admin'
+      ? `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">Admin</span>`
+      : (u.role === 'stock_manager'
+          ? `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Stock Manager</span>`
+          : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">Staff</span>`);
+
+    const statusBadge = u.active
+      ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Active</span>`
+      : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>Disabled</span>`;
+
+    const safeUid = escapeHtml(u.uid).replace(/'/g, "\\'");
+    html += `
+      <tr class="hover:bg-slate-50/80 transition-colors">
+        <td class="py-3 px-4">
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 text-blue-700 font-bold text-xs flex items-center justify-center shrink-0">
+              ${escapeHtml(getUserInitials(u.username))}
+            </div>
+            <div class="min-w-0">
+              <div class="font-bold text-slate-900 flex items-center gap-1.5">
+                <span>${escapeHtml(u.username)}</span>
+                ${isMe ? '<span class="text-[10px] px-1.5 py-0.2 rounded bg-blue-100 text-blue-700 font-bold">You</span>' : ''}
+              </div>
+              <div class="text-[10px] font-mono text-slate-400 truncate max-w-[160px]">${escapeHtml(u.uid)}</div>
+            </div>
+          </div>
+        </td>
+        <td class="py-3 px-4 font-medium text-slate-700">${escapeHtml(u.email)}</td>
+        <td class="py-3 px-3 whitespace-nowrap">${roleBadge}</td>
+        <td class="py-3 px-3 whitespace-nowrap">${statusBadge}</td>
+        <td class="py-3 px-4 text-right whitespace-nowrap">
+          <button
+            type="button"
+            onclick="openEditUserModal('${safeUid}')"
+            class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 cursor-pointer"
+          >
+            <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+            <span>Edit</span>
+          </button>
+        </td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html;
+  lucide.createIcons();
+}
+
+function openAddUserModal() {
+  if (!isCurrentUserAdmin()) {
+    showToast("Permission denied: Admin only.", "error");
+    return;
+  }
+  document.getElementById('userModalUid').value = '';
+  document.getElementById('userModalTitle').textContent = 'Add New User';
+  document.getElementById('userModalSubtitle').textContent = 'Create a Firebase Auth account for Web & Mobile login';
+  document.getElementById('userModalUsername').value = '';
+  const emailEl = document.getElementById('userModalEmail');
+  emailEl.value = '';
+  emailEl.disabled = false;
+  const passWrap = document.getElementById('userModalPasswordWrap');
+  const passEl = document.getElementById('userModalPassword');
+  if (passWrap) passWrap.classList.remove('hidden');
+  if (passEl) {
+    passEl.value = '';
+    passEl.required = true;
+  }
+  document.getElementById('userModalRole').value = 'staff';
+  document.getElementById('userModalActive').checked = true;
+  document.getElementById('userModalActiveWrap').classList.add('hidden');
+  document.getElementById('userModalResetPassWrap').classList.add('hidden');
+  document.getElementById('userModalAlert').classList.add('hidden');
+  document.getElementById('userModalSubmitBtn').textContent = 'Create User';
+  document.getElementById('userManagementModal').classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function openEditUserModal(uid) {
+  if (!isCurrentUserAdmin()) {
+    showToast("Permission denied: Admin only.", "error");
+    return;
+  }
+  const user = allUsersList.find((u) => u.uid === uid);
+  if (!user) return;
+
+  document.getElementById('userModalUid').value = user.uid;
+  document.getElementById('userModalTitle').textContent = 'Edit User Account';
+  document.getElementById('userModalSubtitle').textContent = `Manage username, role, and access for ${user.username}`;
+  document.getElementById('userModalUsername').value = user.username;
+  const emailEl = document.getElementById('userModalEmail');
+  emailEl.value = user.email;
+  emailEl.disabled = true;
+  const passWrap = document.getElementById('userModalPasswordWrap');
+  const passEl = document.getElementById('userModalPassword');
+  if (passWrap) passWrap.classList.add('hidden');
+  if (passEl) {
+    passEl.value = '';
+    passEl.required = false;
+  }
+  document.getElementById('userModalRole').value = user.role;
+  document.getElementById('userModalActive').checked = user.active !== false;
+  document.getElementById('userModalActiveWrap').classList.remove('hidden');
+  document.getElementById('userModalResetPassWrap').classList.remove('hidden');
+  document.getElementById('userModalAlert').classList.add('hidden');
+  document.getElementById('userModalSubmitBtn').textContent = 'Save Changes';
+  document.getElementById('userManagementModal').classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function closeUserModal() {
+  const modal = document.getElementById('userManagementModal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function getSecondaryFirebaseAuth() {
+  if (!secondaryAuthApp) {
+    const existing = firebase.apps.find((a) => a.name === 'wijayaUserCreator');
+    secondaryAuthApp = existing || firebase.initializeApp(firebaseConfig, 'wijayaUserCreator');
+  }
+  return secondaryAuthApp.auth();
+}
+
+async function saveUserAccount(e) {
+  e.preventDefault();
+  if (!isCurrentUserAdmin()) {
+    showToast("Permission denied: Admin only.", "error");
+    return;
+  }
+
+  const uid = (document.getElementById('userModalUid').value || '').trim();
+  const username = (document.getElementById('userModalUsername').value || '').trim();
+  const email = (document.getElementById('userModalEmail').value || '').trim();
+  const password = document.getElementById('userModalPassword').value || '';
+  const role = normalizeUserRole(document.getElementById('userModalRole').value);
+  const active = Boolean(document.getElementById('userModalActive').checked);
+  const alertEl = document.getElementById('userModalAlert');
+  const submitBtn = document.getElementById('userModalSubmitBtn');
+
+  const showErr = (msg) => {
+    if (alertEl) {
+      alertEl.textContent = msg;
+      alertEl.classList.remove('hidden');
+    }
+  };
+
+  if (alertEl) alertEl.classList.add('hidden');
+  if (!username) return showErr("Username is required.");
+  if (!email) return showErr("Email address is required.");
+
+  // Check duplicate username (case-insensitive)
+  const dupName = allUsersList.find(
+    (u) => u.uid !== uid && u.username.toLowerCase() === username.toLowerCase()
+  );
+  if (dupName) {
+    return showErr(`Username "${username}" is already in use by another account.`);
+  }
+
+  // Prevent Admin from locking themselves out
+  if (uid && uid === getAuthenticatedUserId()) {
+    if (!active) return showErr("You cannot disable your own active Admin account.");
+    if (role !== 'admin') return showErr("You cannot remove Admin role from your own account.");
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = uid ? 'Saving...' : 'Creating...';
+  }
+
+  try {
+    const now = Date.now();
+    const actorName = getAuthenticatedUserName();
+    const actorUid = getAuthenticatedUserId();
+
+    if (!uid) {
+      // CREATE NEW USER via secondary Firebase App instance so Admin remains signed in
+      if (password.length < 6) {
+        showErr("Password must be at least 6 characters.");
+        return;
+      }
+      const secondaryAuth = getSecondaryFirebaseAuth();
+      const cred = await secondaryAuth.createUserWithEmailAndPassword(email, password);
+      const newUid = cred.user.uid;
+      try {
+        await cred.user.updateProfile({ displayName: username });
+      } catch (_) {}
+      try {
+        await secondaryAuth.signOut();
+      } catch (_) {}
+
+      const userPayload = {
+        uid: newUid,
+        username: username,
+        email: email,
+        role: role,
+        active: true,
+        created_at: now,
+        updated_at: now,
+        created_by: actorName,
+        created_by_uid: actorUid,
+        updated_by: actorName,
+        updated_by_uid: actorUid,
+      };
+      await firebaseDb.ref(`vijaya_holding/users/${newUid}`).set(userPayload);
+      showToast(`User "${username}" (${getRoleDisplayLabel(role)}) created successfully!`, "success");
+      closeUserModal();
+    } else {
+      // EDIT EXISTING USER profile in RTDB
+      const patch = {
+        username: username,
+        role: role,
+        active: active,
+        updated_at: now,
+        updated_by: actorName,
+        updated_by_uid: actorUid,
+      };
+      await firebaseDb.ref(`vijaya_holding/users/${uid}`).update(patch);
+
+      if (uid === getAuthenticatedUserId() && currentUserProfile) {
+        currentUserProfile.username = username;
+        currentUserProfile.role = role;
+        applyUserProfileToHeaderAndNav();
+      }
+      showToast(`User "${username}" updated successfully!`, "success");
+      closeUserModal();
+    }
+  } catch (err) {
+    let msg = err?.message || "Failed to save user account.";
+    if (err?.code === 'auth/email-already-in-use') {
+      msg = "This email address is already registered in Firebase Auth.";
+    } else if (err?.code === 'auth/invalid-email') {
+      msg = "Please enter a valid email address.";
+    } else if (err?.code === 'auth/weak-password') {
+      msg = "Password is too weak. Use at least 6 characters.";
+    }
+    showErr(msg);
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = uid ? 'Save Changes' : 'Create User';
+    }
+  }
+}
+
+async function sendUserPasswordReset() {
+  if (!isCurrentUserAdmin() || !firebaseAuth) return;
+  const email = (document.getElementById('userModalEmail')?.value || '').trim();
+  if (!email) return;
+  try {
+    await firebaseAuth.sendPasswordResetEmail(email);
+    showToast(`Password reset email sent to ${email}`, "success");
+  } catch (err) {
+    showToast(err?.message || "Failed to send password reset email", "error");
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -400,6 +902,23 @@ function setupRealtimeItemListeners() {
   } catch (logErr) {
     console.warn("Activity log listener notice:", logErr);
   }
+
+  // Listen for dedicated Stock IN / OUT logs so quantity changes sync live
+  try {
+    firebaseDb.ref('vijaya_holding/stock_logs').on('child_added', (snapshot) => {
+      const log = snapshot.val();
+      if (log && typeof log === 'object') {
+        const key = snapshot.key;
+        if (!stockLogs.some(l => l._key === key)) {
+          stockLogs.unshift({ ...log, _key: key });
+          computeActivityData();
+          if (currentMainTab === 'activity') renderActivityView();
+        }
+      }
+    });
+  } catch (sLogErr) {
+    console.warn("Stock log listener notice:", sLogErr);
+  }
 }
 
 async function loadInventoryData(showNotification = false) {
@@ -414,16 +933,23 @@ async function loadInventoryData(showNotification = false) {
   // 1. Fetch exact shallow count immediately in background
   fetchTotalDatabaseCount();
 
-  // Fetch audit logs in background
+  // Fetch audit logs & stock movement logs in background
   if (firebaseDb) {
     try {
-      const logsSnap = await firebaseDb.ref('vijaya_holding/activity_logs').once('value');
-      const logsVal = logsSnap.val();
+      const [logsSnap, stockLogsSnap] = await Promise.all([
+        firebaseDb.ref('vijaya_holding/activity_logs').once('value'),
+        firebaseDb.ref('vijaya_holding/stock_logs').once('value').catch(() => null),
+      ]);
+      const logsVal = logsSnap ? logsSnap.val() : null;
       if (logsVal && typeof logsVal === 'object') {
         activityLogs = Object.keys(logsVal).map(k => ({ ...logsVal[k], _key: k }));
       }
+      const stockLogsVal = stockLogsSnap ? stockLogsSnap.val() : null;
+      if (stockLogsVal && typeof stockLogsVal === 'object') {
+        stockLogs = Object.keys(stockLogsVal).map(k => ({ ...stockLogsVal[k], _key: k }));
+      }
     } catch (lErr) {
-      console.warn("Activity logs initial fetch notice:", lErr);
+      console.warn("Activity/stock logs initial fetch notice:", lErr);
     }
   }
 
@@ -686,6 +1212,7 @@ function applyFilters(resetPage = false) {
   if (currentSearchQuery) {
     result = result.filter((it) => {
       const name = String(it.item_name || '').toLowerCase();
+      const numericSku = String(it.numeric_sku || '').toLowerCase();
       const sku = String(it.sku || it.item_code || '').toLowerCase();
       const category = String(it.category || '').toLowerCase();
       const subCat = String(it.sub_category || '').toLowerCase();
@@ -696,6 +1223,7 @@ function applyFilters(resetPage = false) {
       const price = String(it.price || it.itemRetailPrice || '').toLowerCase();
 
       return name.includes(currentSearchQuery) ||
+        numericSku.includes(currentSearchQuery) ||
         sku.includes(currentSearchQuery) ||
         category.includes(currentSearchQuery) ||
         subCat.includes(currentSearchQuery) ||
@@ -1308,7 +1836,7 @@ function renderTableView(items) {
     };
 
     const name = it.item_name || 'Unnamed Item';
-    const sku = it.sku || it.item_code || '-';
+    const sku = it.numeric_sku || it.sku || it.item_code || '-';
     const model = it.model || '';
     const category = it.category || '-';
     const subCat = it.sub_category || '';
@@ -1451,7 +1979,7 @@ function renderGridView(items) {
     }
 
     const name = it.item_name || 'Unnamed Item';
-    const sku = it.sku || it.item_code || '-';
+    const sku = it.numeric_sku || it.sku || it.item_code || '-';
     const model = it.model || '';
     const category = it.category || 'General';
     const qtyNum = getItemQtyNumber(it);
@@ -1627,20 +2155,60 @@ async function applyBulkCategory() {
   const applyBtn = document.getElementById('bulkCategoryApplyBtn');
   const applyText = document.getElementById('bulkCategoryApplyText');
 
-  const newCategory = (catInput?.value || '').trim();
+  const rawCategory = (catInput?.value || '').trim();
   const keys = Array.from(selectedItemKeys);
 
   if (keys.length === 0) {
     showToast('Select at least one item first.', 'error');
     return;
   }
-  if (!newCategory) {
+  if (!rawCategory) {
     showToast('Please enter or select a Category.', 'error');
     catInput?.focus();
     return;
   }
 
+  const resolvedCategory = resolveCategoryBeforeSave(rawCategory);
+  if (resolvedCategory === null) {
+    catInput?.focus();
+    return;
+  }
+  const newCategory = normalizeCategoryName(resolvedCategory);
+  if (catInput) catInput.value = newCategory;
+
   if (applyBtn) applyBtn.disabled = true;
+  if (applyText) applyText.textContent = 'Updating SKUs...';
+
+  const itemByKey = new Map();
+  allItems.forEach((it) => {
+    if (it && it._key) itemByKey.set(it._key, it);
+  });
+
+  // Identify items that need a fresh category-matched numeric SKU
+  const keysNeedingNewSku = [];
+  keys.forEach((key) => {
+    const it = itemByKey.get(key);
+    const existingNum = String(it?.numeric_sku || '').trim();
+    const origCat = String(it?.category || '').trim();
+    if (shouldReallocateNumericSkuWeb(existingNum, origCat, newCategory)) {
+      keysNeedingNewSku.push(key);
+    }
+  });
+
+  const allocatedByKey = new Map();
+  if (keysNeedingNewSku.length > 0) {
+    const batchSkus = await allocateNumericSkuBatchWeb(newCategory, keysNeedingNewSku.length);
+    if (!batchSkus || batchSkus.length !== keysNeedingNewSku.length) {
+      showToast('Could not generate new SKUs for this category. Check internet connection and try again.', 'error');
+      if (applyText) applyText.textContent = 'Apply';
+      if (applyBtn) applyBtn.disabled = false;
+      return;
+    }
+    keysNeedingNewSku.forEach((key, i) => {
+      allocatedByKey.set(key, batchSkus[i]);
+    });
+  }
+
   if (applyText) applyText.textContent = 'Saving...';
 
   const now = Date.now();
@@ -1649,6 +2217,13 @@ async function applyBulkCategory() {
 
   keys.forEach((key) => {
     multiUpdates[`${basePath}/${key}/category`] = newCategory;
+    const newSku = allocatedByKey.get(key);
+    if (newSku) {
+      multiUpdates[`${basePath}/${key}/numeric_sku`] = newSku;
+      multiUpdates[`${basePath}/${key}/sku`] = newSku;
+      multiUpdates[`${basePath}/${key}/item_code`] = newSku;
+      multiUpdates[`${basePath}/${key}/itemTag`] = newSku;
+    }
     multiUpdates[`${basePath}/${key}/updated_at`] = now;
     multiUpdates[`${basePath}/${key}/updated_by`] = 'admin';
   });
@@ -1658,6 +2233,13 @@ async function applyBulkCategory() {
   allItems.forEach((it) => {
     if (keySet.has(it._key)) {
       it.category = newCategory;
+      const newSku = allocatedByKey.get(it._key);
+      if (newSku) {
+        it.numeric_sku = newSku;
+        it.sku = newSku;
+        it.item_code = newSku;
+        it.itemTag = newSku;
+      }
       it.updated_at = now;
       it.updated_by = 'admin';
     }
@@ -1665,8 +2247,12 @@ async function applyBulkCategory() {
   safeCacheItems(allItems);
   populateCategoryDropdown();
 
+  const skuCountNote = allocatedByKey.size > 0
+    ? ` (${allocatedByKey.size} SKU${allocatedByKey.size === 1 ? '' : 's'} updated)`
+    : '';
+
   const finishSuccess = () => {
-    showToast(`Applied "${newCategory}" to ${keys.length} item${keys.length === 1 ? '' : 's'}!`, 'success');
+    showToast(`Applied "${newCategory}" to ${keys.length} item${keys.length === 1 ? '' : 's'}${skuCountNote}!`, 'success');
     if (applyText) applyText.textContent = 'Apply';
     toggleBulkCategoryMode(false);
     applyFilters();
@@ -1828,6 +2414,312 @@ async function handleAddImageUpload(e) {
   });
 }
 
+function normalizeCategoryName(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  let s = trimmed.toUpperCase();
+  s = s.replace(/\bA\s*\/\s*C\b/g, 'AC');
+  s = s.replace(/'S\b/g, 'S');
+  s = s.replace(/[.,;:'"!?`~]+/g, ' ');
+  s = s.replace(/\s*\/\s*/g, '/');
+  s = s.replace(/\s+/g, ' ').trim();
+  return s;
+}
+
+function categoryComparisonKey(raw) {
+  const s = normalizeCategoryName(raw);
+  if (!s) return '';
+  const words = s.split(' ');
+  const last = words[words.length - 1];
+  if (last.length > 3 && last.endsWith('S') && !/(SS|US|IS|ICS)$/.test(last)) {
+    words[words.length - 1] = last.slice(0, -1);
+  }
+  return words.join('').replace(/[^A-Z0-9]/g, '');
+}
+
+function levenshteinDist(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  let curr = new Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return prev[b.length];
+}
+
+function resolveCategoryBeforeSave(rawInput) {
+  const norm = normalizeCategoryName(rawInput);
+  if (!norm) return '';
+
+  const existingSet = new Set();
+  const byComp = new Map();
+  (allItems || []).forEach((it) => {
+    const en = normalizeCategoryName(it.category || '');
+    if (!en) return;
+    existingSet.add(en);
+    const ck = categoryComparisonKey(en);
+    if (ck && !byComp.has(ck)) byComp.set(ck, en);
+  });
+
+  if (existingSet.has(norm)) return norm;
+  const ck = categoryComparisonKey(norm);
+  if (ck && byComp.has(ck)) return byComp.get(ck);
+
+  let bestMatch = null;
+  let bestScore = 0;
+  existingSet.forEach((cand) => {
+    const cck = categoryComparisonKey(cand);
+    const maxLen = Math.max(norm.length, cand.length);
+    const rawScore = 1 - levenshteinDist(norm, cand) / maxLen;
+    const dist = levenshteinDist(ck, cck);
+    const compScore = cck.length && ck.length ? 1 - dist / Math.max(ck.length, cck.length) : 0;
+    const score = Math.max(rawScore, compScore);
+    const isClose =
+      (norm.length <= 5 && dist <= 2 && score >= 0.5) ||
+      (norm.length > 5 && score >= 0.72) ||
+      (dist <= 2 && Math.min(norm.length, cand.length) >= 4);
+    if (isClose && score > bestScore) {
+      bestScore = score;
+      bestMatch = cand;
+    }
+  });
+
+  if (bestMatch) {
+    const useExisting = confirm(
+      `Similar category "${bestMatch}" already exists!\n\nClick OK to use "${bestMatch}", or Cancel to keep "${norm}" as a new category.`
+    );
+    return useExisting ? bestMatch : norm;
+  }
+
+  const createNew = confirm(
+    `"${norm}" is a new category.\n\nPlease double-check spelling and click OK to create it, or Cancel to edit.`
+  );
+  return createNew ? norm : null;
+}
+
+function rtdbCategoryKeyWeb(rawCategory) {
+  const norm = normalizeCategoryName(rawCategory);
+  if (!norm) return 'UNCATEGORIZED';
+  const safe = norm.replace(/[.#$\[\]\/]+/g, '_').replace(/\s+/g, ' ').trim();
+  return safe || 'UNCATEGORIZED';
+}
+
+function formatNumericSkuWeb(categoryCode, seq) {
+  return String(categoryCode || '000').trim().padStart(3, '0') + String(seq).padStart(4, '0');
+}
+
+function shouldReallocateNumericSkuWeb(existingNumericSku, originalCategory, newCategory) {
+  const existing = String(existingNumericSku || '').trim();
+  const newKey = rtdbCategoryKeyWeb(newCategory);
+  if (!existing) return true;
+  const oldKey = rtdbCategoryKeyWeb(originalCategory);
+  if (oldKey !== newKey) return true;
+  // Self-heal previously mismatched 000xxxx (UNCATEGORIZED) SKUs when item has a real category
+  if (existing.startsWith('000') && newKey !== 'UNCATEGORIZED') return true;
+  return false;
+}
+
+function shouldSyncPrimarySkuWeb(existingSku, oldNumericSku, categoryChanged) {
+  if (categoryChanged) return true;
+  const cleanSku = String(existingSku || '').trim();
+  if (!cleanSku) return true;
+  const cleanOldNum = String(oldNumericSku || '').trim();
+  if (cleanOldNum && cleanSku === cleanOldNum) return true;
+  if (/^\d{7}$/.test(cleanSku)) return true;
+  return false;
+}
+
+let webNumericSkuPreviewTimer = null;
+function scheduleWebNumericSkuPreview() {
+  clearTimeout(webNumericSkuPreviewTimer);
+  webNumericSkuPreviewTimer = setTimeout(async () => {
+    const catEl = document.getElementById('addCategory');
+    const outEl = document.getElementById('addNumericSku');
+    if (!catEl || !outEl || !firebaseDb) return;
+    const preview = await previewNextNumericSkuWeb(catEl.value);
+    if (preview) outEl.value = preview;
+  }, 300);
+}
+
+let editOriginalCategory = '';
+let editOriginalNumericSku = '';
+let webEditNumericSkuPreviewTimer = null;
+
+function setEditNumericSkuVisualState(mode, displayValue, hintText) {
+  const outEl = document.getElementById('editNumericSku');
+  const hintEl = document.getElementById('editNumericSkuHint');
+  if (!outEl) return;
+
+  outEl.value = displayValue;
+  if (mode === 'updating') {
+    outEl.className = 'w-full px-3 py-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg text-xs font-mono font-bold tracking-wider cursor-default';
+    if (hintEl) {
+      hintEl.textContent = hintText || 'SKU will update for the new category on Save';
+      hintEl.classList.remove('hidden');
+    }
+  } else {
+    outEl.className = 'w-full px-3 py-2 bg-teal-50 border border-teal-200 text-teal-900 rounded-lg text-xs font-mono font-bold tracking-wider cursor-default';
+    if (hintEl) {
+      hintEl.textContent = '';
+      hintEl.classList.add('hidden');
+    }
+  }
+}
+
+function scheduleWebEditNumericSkuPreview() {
+  clearTimeout(webEditNumericSkuPreviewTimer);
+  const catEl = document.getElementById('editCategory');
+  const outEl = document.getElementById('editNumericSku');
+  if (!catEl || !outEl) return;
+
+  const newCat = catEl.value;
+  const needsUpdate = shouldReallocateNumericSkuWeb(
+    editOriginalNumericSku,
+    editOriginalCategory,
+    newCat
+  );
+
+  if (!needsUpdate) {
+    setEditNumericSkuVisualState('locked', editOriginalNumericSku || '');
+    return;
+  }
+
+  if (editOriginalNumericSku) {
+    setEditNumericSkuVisualState(
+      'updating',
+      `${editOriginalNumericSku} → Calculating...`,
+      'SKU will update to match the new category on Save'
+    );
+  }
+
+  webEditNumericSkuPreviewTimer = setTimeout(async () => {
+    const preview = await previewNextNumericSkuWeb(catEl.value);
+    // Re-check in case user changed category while preview was loading
+    const stillNeedsUpdate = shouldReallocateNumericSkuWeb(
+      editOriginalNumericSku,
+      editOriginalCategory,
+      catEl.value
+    );
+    if (!stillNeedsUpdate) {
+      setEditNumericSkuVisualState('locked', editOriginalNumericSku || '');
+      return;
+    }
+    if (editOriginalNumericSku) {
+      setEditNumericSkuVisualState(
+        'updating',
+        preview ? `${editOriginalNumericSku} → ${preview}` : `${editOriginalNumericSku} → Auto on Save`,
+        'SKU will update to match the new category on Save'
+      );
+    } else if (preview) {
+      setEditNumericSkuVisualState(
+        'updating',
+        preview,
+        'New SKU will be assigned on Save'
+      );
+    }
+  }, 300);
+}
+
+async function previewNextNumericSkuWeb(rawCategory) {
+  if (!firebaseDb) return '';
+  try {
+    const ckey = rtdbCategoryKeyWeb(rawCategory);
+    const rootRef = firebaseDb.ref('vijaya_holding/category_codes');
+    const snap = await rootRef.child(ckey).once('value');
+    const val = snap.val();
+    if (val && typeof val === 'object' && val.code) {
+      const nextSeq = (parseInt(val.last_seq, 10) || 0) + 1;
+      return formatNumericSkuWeb(val.code, nextSeq);
+    }
+    if (ckey === 'UNCATEGORIZED') return formatNumericSkuWeb('000', 1);
+    const metaSnap = await rootRef.child('_meta/last_category_code').once('value');
+    const lastCat = parseInt(metaSnap.val(), 10) || 0;
+    return formatNumericSkuWeb(String(lastCat + 1), 1);
+  } catch (e) {
+    return '';
+  }
+}
+
+async function allocateNumericSkuBatchWeb(rawCategory, count) {
+  const safeCount = Math.max(1, parseInt(count, 10) || 1);
+  if (!firebaseDb) return [];
+  const normName = normalizeCategoryName(rawCategory);
+  const ckey = rtdbCategoryKeyWeb(normName);
+  const displayName = normName || 'UNCATEGORIZED';
+  try {
+    const rootRef = firebaseDb.ref('vijaya_holding/category_codes');
+    let allocatedList = [];
+    const tx = await rootRef.transaction((current) => {
+      const root = current && typeof current === 'object' ? { ...current } : {};
+      const meta = root._meta && typeof root._meta === 'object' ? { ...root._meta } : {};
+      let lastCategoryCode = parseInt(meta.last_category_code, 10) || 0;
+      Object.keys(root).forEach((k) => {
+        if (k !== '_meta' && root[k] && typeof root[k] === 'object') {
+          const ec = parseInt(root[k].code, 10) || 0;
+          if (ec > lastCategoryCode) lastCategoryCode = ec;
+        }
+      });
+
+      let catCode = '';
+      let startSeq = 1;
+      if (root[ckey] && typeof root[ckey] === 'object') {
+        const entry = { ...root[ckey] };
+        catCode = String(entry.code || '').trim();
+        if (!catCode) {
+          if (ckey === 'UNCATEGORIZED') {
+            catCode = '000';
+          } else {
+            lastCategoryCode += 1;
+            catCode = String(lastCategoryCode).padStart(3, '0');
+          }
+        }
+        startSeq = (parseInt(entry.last_seq, 10) || 0) + 1;
+        entry.code = catCode.padStart(3, '0');
+        entry.name = entry.name || displayName;
+        entry.last_seq = startSeq + safeCount - 1;
+        root[ckey] = entry;
+      } else {
+        if (ckey === 'UNCATEGORIZED') {
+          catCode = '000';
+        } else {
+          lastCategoryCode += 1;
+          catCode = String(lastCategoryCode).padStart(3, '0');
+        }
+        startSeq = 1;
+        root[ckey] = {
+          code: catCode,
+          name: displayName,
+          last_seq: startSeq + safeCount - 1,
+        };
+      }
+
+      meta.last_category_code = lastCategoryCode;
+      root._meta = meta;
+      allocatedList = [];
+      for (let i = 0; i < safeCount; i++) {
+        allocatedList.push(formatNumericSkuWeb(catCode, startSeq + i));
+      }
+      return root;
+    });
+    return tx && tx.committed ? allocatedList : [];
+  } catch (e) {
+    console.warn('allocateNumericSkuBatchWeb error:', e);
+    return [];
+  }
+}
+
+async function allocateNextNumericSkuWeb(rawCategory) {
+  const batch = await allocateNumericSkuBatchWeb(rawCategory, 1);
+  return batch.length > 0 ? batch[0] : '';
+}
+
 async function saveNewItem(e) {
   e.preventDefault();
 
@@ -1841,6 +2733,16 @@ async function saveNewItem(e) {
     showToast("Item name is required", "error");
     document.getElementById('addItemName').focus();
     return;
+  }
+
+  const rawCategoryInput = document.getElementById('addCategory').value.trim();
+  if (rawCategoryInput) {
+    const resolvedCat = resolveCategoryBeforeSave(rawCategoryInput);
+    if (resolvedCat === null) {
+      document.getElementById('addCategory').focus();
+      return;
+    }
+    document.getElementById('addCategory').value = resolvedCat;
   }
 
   // Check if SKU already exists (only if a SKU was provided)
@@ -1890,7 +2792,10 @@ async function saveNewItem(e) {
   const workInVal = document.getElementById('addWorkInPrice').value.trim();
   const priorityVal = document.getElementById('addPriorityPrice').value.trim();
   const techVal = document.getElementById('addTechnicianPrice').value.trim();
-  const categoryVal = document.getElementById('addCategory').value.trim() || 'General';
+  const categoryVal = normalizeCategoryName(document.getElementById('addCategory').value) || 'GENERAL';
+  const numericSkuVal = await allocateNextNumericSkuWeb(categoryVal);
+  const addNumInput = document.getElementById('addNumericSku');
+  if (addNumInput && numericSkuVal) addNumInput.value = numericSkuVal;
   const subCategoryVal = document.getElementById('addSubCategory').value.trim();
   const modelVal = document.getElementById('addModel').value.trim();
   const locationVal = document.getElementById('addLocation').value.trim();
@@ -1899,15 +2804,17 @@ async function saveNewItem(e) {
   const descVal = document.getElementById('addDescription').value.trim();
   const timestamp = Date.now();
 
+  const finalNewSku = numericSkuVal || sku;
   const newItemPayload = {
     _key: newKey,
     id: newKey,
     _id: newKey,
     item_name: itemName,
     itemName: itemName,
-    sku: sku,
-    item_code: sku,
-    itemTag: sku,
+    sku: finalNewSku,
+    item_code: finalNewSku,
+    itemTag: finalNewSku,
+    ...(numericSkuVal ? { numeric_sku: numericSkuVal } : {}),
     category: categoryVal,
     sub_category: subCategoryVal,
     model: modelVal,
@@ -1936,8 +2843,10 @@ async function saveNewItem(e) {
     timestamp: timestamp,
     created_at: timestamp,
     updated_at: timestamp,
-    created_by: 'admin',
-    updated_by: 'admin'
+    created_by: getAuthenticatedUserName(),
+    created_by_uid: getAuthenticatedUserId(),
+    updated_by: getAuthenticatedUserName(),
+    updated_by_uid: getAuthenticatedUserId()
   };
 
   // 1. Add to local allItems array at index 0 (newest item at the top)
@@ -1961,6 +2870,21 @@ async function saveNewItem(e) {
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
       }
+      if (qtyNum > 0) {
+        logWebStockChange({
+          itemKey: newKey,
+          itemName: itemName,
+          sku: finalNewSku,
+          previousQty: 0,
+          newQty: qtyNum,
+          category: categoryVal,
+          model: modelVal,
+          location: locationVal,
+          reason: 'New Item Creation (Web)',
+          user: getAuthenticatedUserName(),
+          userId: getAuthenticatedUserId(),
+        });
+      }
       showToast(`"${itemName}" added to inventory successfully!`, "success");
     } catch (saveErr) {
       console.warn("Firebase create sync notice:", saveErr);
@@ -1973,6 +2897,74 @@ async function saveNewItem(e) {
   };
 
   await syncItemToFirebase();
+}
+
+async function logWebStockChange({
+  itemKey,
+  itemName,
+  sku = '',
+  previousQty = 0,
+  newQty = 0,
+  category = '',
+  model = '',
+  location = '',
+  reason = '',
+  user = '',
+  userId = '',
+}) {
+  const prev = Number(previousQty) || 0;
+  const next = Number(newQty) || 0;
+  if (prev === next) return;
+
+  const actorName = String(user || '').trim() || getAuthenticatedUserName();
+  const actorUid = String(userId || '').trim() || getAuthenticatedUserId();
+  const diff = next - prev;
+  const isAddition = diff > 0;
+  const absQty = Math.abs(diff);
+  const now = Date.now();
+  const finalReason = reason || (isAddition ? 'Stock Added (Web)' : 'Stock Deducted (Web)');
+  const locSuffix = location ? `. Location: ${location}` : '';
+  const details = isAddition
+    ? `Stock increased: ${prev} ➔ ${next} (+${absQty} units) by ${actorName}. Reason: ${finalReason}${locSuffix}`
+    : `Stock decreased: ${prev} ➔ ${next} (-${absQty} units) by ${actorName}. Reason: ${finalReason}${locSuffix}`;
+
+  const payload = {
+    action: isAddition ? 'STOCK_ADDED' : 'STOCK_DEDUCTED',
+    type: isAddition ? 'STOCK_IN' : 'STOCK_OUT',
+    item_key: itemKey,
+    item_name: itemName || 'Item',
+    sku: sku || '',
+    category: category || '',
+    model: model || '',
+    previous_qty: prev,
+    new_qty: next,
+    qty_changed: absQty,
+    quantity: absQty,
+    user: actorName,
+    user_name: actorName,
+    user_id: actorUid,
+    reason: finalReason,
+    location: location || '',
+    details: details,
+    timestamp: now,
+    created_at: now,
+  };
+
+  for (const node of ['vijaya_holding/stock_logs', 'vijaya_holding/activity_logs']) {
+    try {
+      if (firebaseDb) {
+        await firebaseDb.ref(node).push(payload);
+      } else {
+        await rtdbFetch(`/${node}.json`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      }
+    } catch (err) {
+      console.warn(`Web stock log write notice (${node}):`, err);
+    }
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -2031,7 +3023,7 @@ function populateQuickPriceModal(key) {
 
   activeQuickPriceKey = key;
   document.getElementById('qpItemKey').value = key;
-  document.getElementById('qpItemSku').textContent = item.sku || item.item_code || 'No SKU';
+  document.getElementById('qpItemSku').textContent = item.numeric_sku || item.sku || item.item_code || 'No SKU';
   document.getElementById('qpItemName').textContent = item.item_name || 'Unnamed Item';
   document.getElementById('qpItemCategory').textContent = item.category || 'General';
 
@@ -2119,7 +3111,8 @@ async function saveQuickPrice(e, goNext = false) {
     priority_price: rawPriority,
     technician_price: rawTech,
     updated_at: Date.now(),
-    updated_by: 'admin'
+    updated_by: getAuthenticatedUserName(),
+    updated_by_uid: getAuthenticatedUserId()
   };
 
   // 1. Update in local cache immediately
@@ -2191,6 +3184,34 @@ function handleDrawerPriceClick() {
 // --------------------------------------------------------------------------
 // EDIT MODAL LOGIC ("only can edit data")
 // --------------------------------------------------------------------------
+function switchEditModalView(view) {
+  const active = view === 'stock' || view === 'confirm' ? view : 'edit';
+  document.getElementById('editModalHeaderEdit')?.classList.toggle('hidden', active !== 'edit');
+  document.getElementById('editModalHeaderStock')?.classList.toggle('hidden', active !== 'stock');
+  document.getElementById('editModalHeaderConfirm')?.classList.toggle('hidden', active !== 'confirm');
+
+  document.getElementById('editForm')?.classList.toggle('hidden', active !== 'edit');
+  document.getElementById('webStockInOutView')?.classList.toggle('hidden', active !== 'stock');
+  document.getElementById('webStockConfirmView')?.classList.toggle('hidden', active !== 'confirm');
+
+  const modalOverlay = document.getElementById('editModal');
+  const modalCard = document.getElementById('editModalCard');
+  if (modalOverlay && modalCard) {
+    const isHidden = modalOverlay.classList.contains('hidden');
+    if (active === 'edit') {
+      modalOverlay.className = `${isHidden ? 'hidden ' : ''}fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-xs transition-opacity`;
+      modalCard.className = 'w-full h-full sm:h-auto sm:max-h-[92vh] max-w-3xl bg-white sm:rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col';
+    } else if (active === 'stock') {
+      modalOverlay.className = `${isHidden ? 'hidden ' : ''}fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/40 backdrop-blur-xs transition-opacity`;
+      modalCard.className = 'w-full max-w-lg max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col';
+    } else {
+      modalOverlay.className = `${isHidden ? 'hidden ' : ''}fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs transition-opacity`;
+      modalCard.className = 'w-full max-w-sm max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col';
+    }
+  }
+  lucide.createIcons();
+}
+
 function openEditModal(key) {
   const item = allItems.find((it) => it._key === key);
   if (!item) {
@@ -2198,10 +3219,26 @@ function openEditModal(key) {
     return;
   }
 
+  // Close Detail Drawer if open so modals never stack on top of drawers
+  const drawer = document.getElementById('detailDrawer');
+  if (drawer && !drawer.classList.contains('hidden')) {
+    closeDetailDrawer();
+  }
+
+  // Ensure any prior stock panel state is cleanly reset to the Edit Item view
+  if (typeof detachWebStockModalListeners === 'function') {
+    detachWebStockModalListeners(true);
+  }
+  switchEditModalView('edit');
+
+  editOriginalCategory = String(item.category || '').trim();
+  editOriginalNumericSku = String(item.numeric_sku || '').trim();
+
   document.getElementById('editModalKeyBadge').textContent = key;
   document.getElementById('editItemKey').value = key;
   document.getElementById('editItemName').value = item.item_name || '';
   document.getElementById('editSku').value = item.sku || item.item_code || '';
+  setEditNumericSkuVisualState('locked', editOriginalNumericSku);
   document.getElementById('editCategory').value = item.category || '';
   document.getElementById('editSubCategory').value = item.sub_category || '';
   document.getElementById('editModel').value = item.model || '';
@@ -2215,6 +3252,10 @@ function openEditModal(key) {
   document.getElementById('editOptions').value = item.options || item.item_options || item.option_1 || '';
   document.getElementById('editDescription').value = item.description || '';
   document.getElementById('editPhotoUrl').value = item.photo_url || '';
+
+  if (shouldReallocateNumericSkuWeb(editOriginalNumericSku, editOriginalCategory, item.category || '')) {
+    scheduleWebEditNumericSkuPreview();
+  }
 
   previewPhotoInput(item.photo_url || '');
   const note = document.getElementById('imageSizeNote');
@@ -2230,6 +3271,11 @@ function openEditModal(key) {
 }
 
 function closeEditModal() {
+  if (typeof webStockState !== 'undefined' && webStockState.isSubmitting) return;
+  if (typeof detachWebStockModalListeners === 'function') {
+    detachWebStockModalListeners(true);
+  }
+  switchEditModalView('edit');
   document.getElementById('editModal').classList.add('hidden');
 }
 
@@ -2461,12 +3507,21 @@ async function saveItemEdit(e) {
     return;
   }
 
+  const rawEditCategory = document.getElementById('editCategory').value.trim();
+  if (rawEditCategory) {
+    const resolvedCat = resolveCategoryBeforeSave(rawEditCategory);
+    if (resolvedCat === null) {
+      document.getElementById('editCategory').focus();
+      return;
+    }
+    document.getElementById('editCategory').value = resolvedCat;
+  }
+
   const saveBtn = document.getElementById('saveChangesBtn');
   const saveText = document.getElementById('saveBtnText');
   saveBtn.disabled = true;
   saveText.textContent = "Saving changes...";
 
-  const rawQty = document.getElementById('editQuantity').value.trim();
   const rawPrice = document.getElementById('editPrice').value.trim();
   let rawPhoto = document.getElementById('editPhotoUrl').value.trim();
 
@@ -2484,19 +3539,58 @@ async function saveItemEdit(e) {
     }
   }
 
+  const idx = allItems.findIndex((it) => it._key === key);
+  const existingItemObj = idx !== -1 ? allItems[idx] : null;
+  const origCat = String(existingItemObj?.category ?? editOriginalCategory ?? '').trim();
+  const origNumericSku = String(existingItemObj?.numeric_sku ?? editOriginalNumericSku ?? '').trim();
+
+  const cleanEditCat = normalizeCategoryName(document.getElementById('editCategory').value);
+  const categoryChanged = rtdbCategoryKeyWeb(origCat) !== rtdbCategoryKeyWeb(cleanEditCat);
+  const needsNewNumericSku = shouldReallocateNumericSkuWeb(origNumericSku, origCat, cleanEditCat);
+
+  let editNumericSku = origNumericSku;
+  let skuReallocated = false;
+  if (needsNewNumericSku) {
+    saveText.textContent = "Generating new SKU...";
+    const allocated = await allocateNextNumericSkuWeb(cleanEditCat);
+    if (allocated) {
+      editNumericSku = allocated;
+      skuReallocated = Boolean(origNumericSku && allocated !== origNumericSku);
+      setEditNumericSkuVisualState('locked', editNumericSku);
+    } else if (
+      categoryChanged ||
+      (origNumericSku.startsWith('000') && rtdbCategoryKeyWeb(cleanEditCat) !== 'UNCATEGORIZED')
+    ) {
+      showToast("Could not generate new SKU for this category. Check internet connection and try again.", "error");
+      saveBtn.disabled = false;
+      saveText.textContent = "Save Changes";
+      return;
+    }
+  }
+
+  const existingSkuInput = document.getElementById('editSku').value.trim();
+  const syncPrimarySku =
+    skuReallocated ||
+    shouldSyncPrimarySkuWeb(existingSkuInput, origNumericSku, categoryChanged);
+  const finalEditSku = syncPrimarySku && editNumericSku
+    ? editNumericSku
+    : (existingSkuInput || editNumericSku);
+  if (syncPrimarySku && editNumericSku) {
+    document.getElementById('editSku').value = editNumericSku;
+  }
+
   const updatedPayload = {
     item_name: document.getElementById('editItemName').value.trim(),
     itemName: document.getElementById('editItemName').value.trim(),
-    sku: document.getElementById('editSku').value.trim(),
-    item_code: document.getElementById('editSku').value.trim(),
-    itemTag: document.getElementById('editSku').value.trim(),
-    category: document.getElementById('editCategory').value.trim(),
+    sku: finalEditSku,
+    item_code: finalEditSku,
+    itemTag: finalEditSku,
+    ...(editNumericSku ? { numeric_sku: editNumericSku } : {}),
+    category: cleanEditCat,
     sub_category: document.getElementById('editSubCategory').value.trim(),
     model: document.getElementById('editModel').value.trim(),
     itemModel: document.getElementById('editModel').value.trim(),
     location: document.getElementById('editLocation').value.trim(),
-    quantity: rawQty,
-    itemQuantity: parseFloat(rawQty) || 0,
     uom: document.getElementById('editUom').value,
     price: rawPrice,
     itemRetailPrice: parseFloat(rawPrice.replace(/[^0-9.]/g, '')) || 0,
@@ -2510,16 +3604,20 @@ async function saveItemEdit(e) {
     itemDescription: document.getElementById('editDescription').value.trim(),
     photo_url: rawPhoto,
     updated_at: Date.now(),
-    updated_by: 'admin'
+    updated_by: getAuthenticatedUserName(),
+    updated_by_uid: getAuthenticatedUserId()
   };
 
-  // 1. Update in local array immediately
-  const idx = allItems.findIndex((it) => it._key === key);
+  // 1. Update in local array immediately (preserves live quantity managed via Stock IN/OUT panel)
   if (idx !== -1) {
     allItems[idx] = { ...allItems[idx], ...updatedPayload };
     safeCacheItems(allItems);
   }
   applyFilters();
+
+  const successToastMsg = skuReallocated
+    ? `Item updated! SKU: ${origNumericSku} → ${editNumericSku}`
+    : (editNumericSku ? `Item updated successfully! (SKU: ${editNumericSku})` : "Item updated successfully!");
 
   // 2. Sync to Firebase RTDB at active path + '/' + key
   const targetPath = `${window.currentDbPath || 'vijaya_holding/items'}/${key}`;
@@ -2532,7 +3630,7 @@ async function saveItemEdit(e) {
         body: JSON.stringify(updatedPayload)
       });
       if (res.ok) {
-        showToast("Item updated successfully!", "success");
+        showToast(successToastMsg, "success");
         closeEditModal();
       } else {
         throw new Error(`HTTP ${res.status}`);
@@ -2549,7 +3647,7 @@ async function saveItemEdit(e) {
   if (firebaseDb) {
     firebaseDb.ref(targetPath).update(updatedPayload)
       .then(() => {
-        showToast("Item updated successfully!", "success");
+        showToast(successToastMsg, "success");
         closeEditModal();
         saveBtn.disabled = false;
         saveText.textContent = "Save Changes";
@@ -2603,7 +3701,7 @@ function openDetailDrawer(itemOrKey) {
 
   activeDrawerItem = item;
   document.getElementById('drawerItemName').textContent = item.item_name || 'Item Details';
-  document.getElementById('drawerSku').textContent = item.sku || item.item_code || '-';
+  document.getElementById('drawerSku').textContent = item.numeric_sku || item.sku || item.item_code || '-';
   document.getElementById('drawerQty').textContent = `${item.quantity || item.itemQuantity || 0} ${item.uom || ''}`;
   document.getElementById('drawerPrice').textContent = `Rs. ${item.price || item.itemRetailPrice || 0}`;
   document.getElementById('drawerWorkInPrice').textContent = item.work_in_price ? `Rs. ${item.work_in_price}` : '-';
@@ -2645,8 +3743,109 @@ function openDetailDrawer(itemOrKey) {
     }
   }
 
+  renderDrawerStockHistory(item);
+
   document.getElementById('detailDrawer').classList.remove('hidden');
   lucide.createIcons();
+}
+
+function renderDrawerStockHistory(item) {
+  const listEl = document.getElementById('drawerStockHistoryList');
+  const countEl = document.getElementById('drawerStockHistoryCount');
+  if (!listEl) return;
+
+  const targetKey = String(item._key || item.item_key || '').trim();
+  const targetSku = String(item.numeric_sku || item.sku || item.item_code || '').trim().toLowerCase();
+
+  // Combine stockLogs and stock events from activityLogs, deduplicating identical timestamps
+  const seen = new Set();
+  const matched = [];
+  const sources = [...(stockLogs || []), ...(activityLogs || [])];
+
+  sources.forEach((log) => {
+    if (!log || typeof log !== 'object') return;
+    const typeUpper = String(log.type || '').toUpperCase();
+    const actUpper = String(log.action || '').toUpperCase();
+    const isStockIn = typeUpper === 'STOCK_IN' || actUpper === 'STOCK_ADDED';
+    const isStockOut = typeUpper === 'STOCK_OUT' || actUpper === 'STOCK_DEDUCTED';
+    if (!isStockIn && !isStockOut) return;
+
+    const logKey = String(log.item_key || '').trim();
+    const logSku = String(log.sku || '').trim().toLowerCase();
+    const keyMatches = targetKey && logKey && logKey === targetKey;
+    const skuMatches = !logKey && targetSku && logSku && logSku === targetSku;
+    if (!keyMatches && !skuMatches) return;
+
+    const ts = Number(log.created_at || log.timestamp || 0);
+    const qty = Number(log.qty_changed ?? log.quantity ?? 0) || 0;
+    const dedupeSig = `${isStockIn ? 'IN' : 'OUT'}|${logKey || logSku}|${qty}|${Math.floor(ts / 2000)}`;
+    if (seen.has(dedupeSig)) return;
+    seen.add(dedupeSig);
+
+    matched.push({
+      isStockIn,
+      qty,
+      prevQty: log.previous_qty,
+      newQty: log.new_qty,
+      user: String(log.user_name || log.user || 'Staff').trim() || 'Staff',
+      reason: String(log.reason || '').trim(),
+      location: String(log.location || '').trim(),
+      ts,
+    });
+  });
+
+  matched.sort((a, b) => b.ts - a.ts);
+
+  if (countEl) countEl.textContent = String(matched.length);
+
+  if (matched.length === 0) {
+    listEl.innerHTML = `<p class="text-[11px] text-slate-400 italic py-2">No stock movements recorded yet for this item.</p>`;
+    return;
+  }
+
+  let html = '';
+  matched.slice(0, 30).forEach((ev) => {
+    const dtStr = ev.ts > 0
+      ? new Date(ev.ts).toLocaleString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        })
+      : '';
+    const hasFlow = ev.prevQty !== undefined && ev.prevQty !== null && ev.newQty !== undefined && ev.newQty !== null;
+    const badgeClass = ev.isStockIn
+      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+      : 'bg-red-50 text-red-800 border-red-200';
+
+    html += `
+      <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1">
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-white text-slate-800 border border-slate-200">
+            <i data-lucide="user" class="w-3 h-3 text-blue-600"></i>
+            <span>${escapeHtml(ev.user)}</span>
+          </span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-extrabold border ${badgeClass}">
+            ${ev.isStockIn ? '+' : '-'}${ev.qty} ${ev.isStockIn ? 'IN' : 'OUT'}
+          </span>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[11px] text-slate-600">
+          <span class="font-semibold">${hasFlow ? `${ev.prevQty} ➔ ${ev.newQty}` : ''}</span>
+          <span class="text-[10px] text-slate-400 font-mono">${escapeHtml(dtStr)}</span>
+        </div>
+        ${(ev.reason || ev.location) ? `
+          <div class="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-600 pt-0.5">
+            ${ev.reason ? `<span>${escapeHtml(ev.reason)}</span>` : ''}
+            ${ev.location ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-semibold">${escapeHtml(ev.location)}</span>` : ''}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  });
+
+  listEl.innerHTML = html;
 }
 
 function closeDetailDrawer() {
@@ -2692,7 +3891,7 @@ function exportCSV() {
 
   const headers = ["SKU", "Item Name", "Category", "Sub Category", "Model", "Quantity", "UOM", "Retail Price", "Work-In Price", "Priority Price", "Technician Price", "Location", "Options", "Description"];
   const rows = filteredItems.map((it) => [
-    `"${(it.sku || it.item_code || '').replace(/"/g, '""')}"`,
+    `"${(it.numeric_sku || it.sku || it.item_code || '').replace(/"/g, '""')}"`,
     `"${(it.item_name || '').replace(/"/g, '""')}"`,
     `"${(it.category || '').replace(/"/g, '""')}"`,
     `"${(it.sub_category || '').replace(/"/g, '""')}"`,
@@ -2755,53 +3954,73 @@ function showToast(message, type = 'info') {
 // TAB NAVIGATION: CATALOG VS DAILY LOG VS QT UPDATE
 // --------------------------------------------------------------------------
 function switchMainTab(tab) {
+  if (tab === 'users' && !isCurrentUserAdmin()) {
+    showToast("Permission denied: Only Administrators can manage users.", "error");
+    tab = 'catalog';
+  }
   currentMainTab = tab;
   const catalogView = document.getElementById('catalogTabContent');
   const activityView = document.getElementById('activityTabContent');
   const qtUpdateView = document.getElementById('qtUpdateTabContent');
+  const usersView = document.getElementById('usersTabContent');
 
   // Desktop tabs
   const navCatalog = document.getElementById('navTabCatalog');
   const navActivity = document.getElementById('navTabActivity');
   const navQtUpdate = document.getElementById('navTabQtUpdate');
+  const navUsers = document.getElementById('navTabUsers');
 
   // Mobile tabs
   const mobCatalog = document.getElementById('mobileNavTabCatalog');
   const mobActivity = document.getElementById('mobileNavTabActivity');
   const mobQtUpdate = document.getElementById('mobileNavTabQtUpdate');
+  const mobUsers = document.getElementById('mobileNavTabUsers');
 
   // Hide all tabs first
   if (catalogView) catalogView.classList.add('hidden');
   if (activityView) activityView.classList.add('hidden');
   if (qtUpdateView) qtUpdateView.classList.add('hidden');
+  if (usersView) usersView.classList.add('hidden');
 
   // Reset desktop tab styles
-  const defaultDesktopClass = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all cursor-pointer";
+  const defaultDesktopClass = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all cursor-pointer";
   if (navCatalog) navCatalog.className = defaultDesktopClass;
   if (navActivity) navActivity.className = defaultDesktopClass;
   if (navQtUpdate) navQtUpdate.className = defaultDesktopClass;
+  if (navUsers) {
+    navUsers.className = isCurrentUserAdmin() ? defaultDesktopClass : `${defaultDesktopClass} hidden`;
+  }
 
   // Reset mobile tab styles
-  const defaultMobileClass = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200";
+  const defaultMobileClass = "flex-1 flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 shrink-0";
   if (mobCatalog) mobCatalog.className = defaultMobileClass;
   if (mobActivity) mobActivity.className = defaultMobileClass;
   if (mobQtUpdate) mobQtUpdate.className = defaultMobileClass;
+  if (mobUsers) {
+    mobUsers.className = isCurrentUserAdmin() ? defaultMobileClass : `${defaultMobileClass} hidden`;
+  }
 
   if (tab === 'activity') {
     if (activityView) activityView.classList.remove('hidden');
-    if (navActivity) navActivity.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-emerald-700 shadow-xs transition-all cursor-pointer";
-    if (mobActivity) mobActivity.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
+    if (navActivity) navActivity.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-emerald-700 shadow-xs transition-all cursor-pointer";
+    if (mobActivity) mobActivity.className = "flex-1 flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0";
     computeActivityData();
     renderActivityView();
   } else if (tab === 'qtUpdate') {
     if (qtUpdateView) qtUpdateView.classList.remove('hidden');
-    if (navQtUpdate) navQtUpdate.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-indigo-700 shadow-xs transition-all cursor-pointer";
-    if (mobQtUpdate) mobQtUpdate.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200";
+    if (navQtUpdate) navQtUpdate.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-indigo-700 shadow-xs transition-all cursor-pointer";
+    if (mobQtUpdate) mobQtUpdate.className = "flex-1 flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0";
     renderQtUpdateItems();
+  } else if (tab === 'users') {
+    if (usersView) usersView.classList.remove('hidden');
+    if (navUsers) navUsers.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-purple-700 shadow-xs transition-all cursor-pointer";
+    if (mobUsers) mobUsers.className = "flex-1 flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200 shrink-0";
+    attachUsersListener();
+    renderUsersTable();
   } else {
     if (catalogView) catalogView.classList.remove('hidden');
-    if (navCatalog) navCatalog.className = "flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-blue-700 shadow-xs transition-all cursor-pointer";
-    if (mobCatalog) mobCatalog.className = "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200";
+    if (navCatalog) navCatalog.className = "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-blue-700 shadow-xs transition-all cursor-pointer";
+    if (mobCatalog) mobCatalog.className = "flex-1 flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 shrink-0";
   }
   lucide.createIcons();
 }
@@ -3004,7 +4223,8 @@ async function saveQtLocations(itemKey) {
     location: summaryLocationStr,
     stock_locations: stockLocationsMap,
     updated_at: Date.now(),
-    updated_by: 'admin (qt_update)'
+    updated_by: getAuthenticatedUserName(),
+    updated_by_uid: getAuthenticatedUserId()
   };
 
   // 1. Update in local array immediately
@@ -3433,33 +4653,157 @@ function computeActivityData() {
     }
   });
 
-  // 2. Process explicit activity logs from RTDB
-  activityLogs.forEach((log) => {
+  // Build quick lookup map by itemKey to enrich log rows with photo/price/SKU
+  const itemsByKey = {};
+  allItems.forEach((it) => {
+    const k = String(it._key || it.timestamp || '').trim();
+    if (k) itemsByKey[k] = it;
+  });
+
+  function normalizeLogAction(rawAction, rawType) {
+    const act = String(rawAction || '').toUpperCase().trim();
+    const typ = String(rawType || '').toUpperCase().trim();
+    if (act === 'STOCK_ADDED' || act === 'STOCK_IN' || typ === 'STOCK_IN') {
+      return 'STOCK_IN';
+    }
+    if (act === 'STOCK_DEDUCTED' || act === 'STOCK_OUT' || typ === 'STOCK_OUT') {
+      return 'STOCK_OUT';
+    }
+    return act || 'DELETED';
+  }
+
+  // 2. Process explicit stock_logs & activity_logs from RTDB (deduplicated)
+  const combinedLogs = [
+    ...stockLogs.map(l => ({ ...l, _source: 'stock_logs' })),
+    ...activityLogs.map(l => ({ ...l, _source: 'activity_logs' })),
+  ];
+  const seenStockSignatures = new Set();
+
+  combinedLogs.forEach((log) => {
     const key = log._key || log.item_key || `log_${Math.random()}`;
-    const action = String(log.action || 'DELETED').toUpperCase();
+    const action = normalizeLogAction(log.action, log.type);
     const lDt = parseItemTimestamp(log.timestamp || log.created_at) || new Date();
     const lKey = toDateKey(lDt);
-    const eventId = `log_${key}`;
+    const tsMs = lDt.getTime();
+    const itemKey = String(log.item_key || key).trim();
+    const linkedItem = itemsByKey[itemKey] || null;
 
+    const hasPrev = log.previous_qty !== undefined && log.previous_qty !== null && log.previous_qty !== '';
+    const hasNew = log.new_qty !== undefined && log.new_qty !== null && log.new_qty !== '';
+    const prevQty = hasPrev ? Number(log.previous_qty) : null;
+    const newQty = hasNew ? Number(log.new_qty) : null;
+    const rawQtyChanged = log.qty_changed !== undefined && log.qty_changed !== null && log.qty_changed !== ''
+      ? Math.abs(Number(log.qty_changed))
+      : (hasPrev && hasNew ? Math.abs(newQty - prevQty) : Math.abs(Number(log.quantity || 0)));
+    const qtyChanged = isNaN(rawQtyChanged) ? 0 : rawQtyChanged;
+
+    const isStockMove = action === 'STOCK_IN' || action === 'STOCK_OUT';
+    if (isStockMove) {
+      // Deduplicate movements recorded in both stock_logs and activity_logs
+      const sig = `${itemKey}|${action}|${Math.floor(tsMs / 1000)}|${qtyChanged}|${prevQty ?? ''}|${newQty ?? ''}`;
+      if (seenStockSignatures.has(sig)) return;
+      seenStockSignatures.add(sig);
+    }
+
+    const eventId = `${log._source}_${key}`;
     if (!seenEventIds.has(eventId)) {
       seenEventIds.add(eventId);
+      const user = String(log.user_name || log.user || 'Admin').trim() || 'Admin';
       events.push({
         id: eventId,
         action: action,
-        itemKey: log.item_key || key,
-        sku: String(log.sku || '').trim(),
-        itemName: String(log.item_name || 'Item').trim(),
-        category: String(log.category || 'General').trim(),
-        model: String(log.model || '').trim(),
-        quantity: log.quantity || 0,
-        price: log.price || 0,
-        photo_url: log.photo_url || '',
-        timestamp: lDt.getTime(),
+        itemKey: itemKey,
+        sku: String(log.sku || (linkedItem ? (linkedItem.numeric_sku || linkedItem.sku || linkedItem.item_code || '') : '')).trim(),
+        itemName: String(log.item_name || (linkedItem ? (linkedItem.item_name || linkedItem.itemName || 'Item') : 'Item')).trim(),
+        category: String(log.category || (linkedItem ? (linkedItem.category || 'General') : 'General')).trim(),
+        model: String(log.model || (linkedItem ? (linkedItem.model || '') : '')).trim(),
+        quantity: isStockMove ? qtyChanged : (log.quantity || 0),
+        qtyChanged: qtyChanged,
+        previousQty: prevQty,
+        newQty: newQty,
+        reason: String(log.reason || '').trim(),
+        location: String(log.location || '').trim(),
+        details: String(log.details || '').trim(),
+        price: log.price || (linkedItem ? (linkedItem.price || linkedItem.itemRetailPrice || 0) : 0),
+        photo_url: log.photo_url || (linkedItem ? (linkedItem.photo_url || '') : ''),
+        timestamp: tsMs,
         dateKey: lKey,
         timeStr: lDt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        user: String(log.user || 'Admin').trim(),
-        item: null
+        user: user,
+        item: linkedItem
       });
+    }
+  });
+
+  // 2B. Include initial Stock IN for items created with qty > 0 that didn't
+  // write an explicit New Item stock log (e.g., items created via Web Dashboard).
+  const explicitStockByItem = {};
+  events.forEach((ev) => {
+    if (ev.action === 'STOCK_IN' || ev.action === 'STOCK_OUT') {
+      const k = String(ev.itemKey || '').trim();
+      if (!k) return;
+      if (!explicitStockByItem[k]) explicitStockByItem[k] = [];
+      explicitStockByItem[k].push(ev);
+    }
+  });
+
+  allItems.forEach((it) => {
+    const key = String(it._key || it.timestamp || '').trim();
+    if (!key) return;
+    const cDt = parseItemTimestamp(it.created_at || it.timestamp);
+    if (!cDt) return;
+
+    const itemStockEvs = explicitStockByItem[key] || [];
+    const hasInitialLog = itemStockEvs.some(
+      (ev) =>
+        ev.action === 'STOCK_IN' &&
+        (ev.previousQty === 0 || (ev.reason && ev.reason.toLowerCase().includes('new item')))
+    );
+    if (hasInitialLog) return;
+
+    let initialQty = 0;
+    if (itemStockEvs.length > 0) {
+      const earliest = [...itemStockEvs].sort((a, b) => a.timestamp - b.timestamp)[0];
+      if (earliest.previousQty !== null && earliest.previousQty !== undefined && earliest.previousQty > 0) {
+        initialQty = Number(earliest.previousQty) || 0;
+      }
+    } else {
+      const rawQ = it.quantity !== undefined && it.quantity !== null && String(it.quantity).trim() !== ''
+        ? it.quantity
+        : (it.itemQuantity ?? 0);
+      initialQty = parseFloat(rawQ) || 0;
+    }
+
+    if (initialQty > 0) {
+      const initId = `init_stock_in_${key}`;
+      if (!seenEventIds.has(initId)) {
+        seenEventIds.add(initId);
+        const cKey = toDateKey(cDt);
+        const creator = String(it.created_by || it.createdBy || 'Admin').trim() || 'Admin';
+        events.push({
+          id: initId,
+          action: 'STOCK_IN',
+          itemKey: key,
+          sku: String(it.numeric_sku || it.sku || it.item_code || it.itemTag || '').trim(),
+          itemName: String(it.item_name || it.itemName || 'Unnamed Item').trim(),
+          category: String(it.category || 'General').trim(),
+          model: String(it.model || '').trim(),
+          quantity: initialQty,
+          qtyChanged: initialQty,
+          previousQty: 0,
+          newQty: initialQty,
+          reason: 'New Item Initial Stock',
+          location: String(it.location || '').trim(),
+          details: `Initial stock: 0 ➔ ${initialQty} (+${initialQty} units) by ${creator}`,
+          price: it.price || it.itemRetailPrice || 0,
+          photo_url: it.photo_url || '',
+          timestamp: cDt.getTime(),
+          dateKey: cKey,
+          timeStr: cDt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          user: creator,
+          item: it
+        });
+      }
     }
   });
 
@@ -3480,21 +4824,40 @@ function computeActivityData() {
         addedCount: 0,
         modifiedCount: 0,
         deletedCount: 0,
+        stockInCount: 0,
+        stockInQty: 0,
+        stockOutCount: 0,
+        stockOutQty: 0,
+        stockInUsers: {},
+        stockOutUsers: {},
         categories: {},
         users: {}
       };
     }
 
     const grp = groupMap[dKey];
+    const uName = ev.user || 'Admin';
+
     if (ev.action === 'ADDED') grp.addedCount++;
     else if (ev.action === 'MODIFIED') grp.modifiedCount++;
     else if (ev.action === 'DELETED') grp.deletedCount++;
+    else if (ev.action === 'STOCK_IN') {
+      const q = Number(ev.qtyChanged || ev.quantity || 0) || 0;
+      grp.stockInCount++;
+      grp.stockInQty += q;
+      grp.stockInUsers[uName] = (grp.stockInUsers[uName] || 0) + q;
+    } else if (ev.action === 'STOCK_OUT') {
+      const q = Number(ev.qtyChanged || ev.quantity || 0) || 0;
+      grp.stockOutCount++;
+      grp.stockOutQty += q;
+      grp.stockOutUsers[uName] = (grp.stockOutUsers[uName] || 0) + q;
+    }
 
     if (ev.category) {
       grp.categories[ev.category] = (grp.categories[ev.category] || 0) + 1;
     }
-    if (ev.user) {
-      grp.users[ev.user] = (grp.users[ev.user] || 0) + 1;
+    if (uName) {
+      grp.users[uName] = (grp.users[uName] || 0) + 1;
     }
   });
 
@@ -3505,8 +4868,6 @@ function computeActivityData() {
   const todayKey = toDateKey(new Date());
   const todayGrp = groupMap[todayKey];
   const todayAdded = todayGrp ? todayGrp.addedCount : 0;
-  const todayModified = todayGrp ? todayGrp.modifiedCount : 0;
-  const todayDeleted = todayGrp ? todayGrp.deletedCount : 0;
 
   const navTodayBadge = document.getElementById('navTodayBadge');
   if (navTodayBadge) navTodayBadge.textContent = `+${todayAdded} Today`;
@@ -3566,17 +4927,21 @@ function applyActivityFilters() {
     // 3. Search Query
     if (activitySearchQuery) {
       const q = activitySearchQuery.toLowerCase();
-      const matchSku = ev.sku.toLowerCase().includes(q);
-      const matchName = ev.itemName.toLowerCase().includes(q);
-      const matchCat = ev.category.toLowerCase().includes(q);
-      const matchUser = ev.user.toLowerCase().includes(q);
-      if (!matchSku && !matchName && !matchCat && !matchUser) return false;
+      const matchSku = (ev.sku || '').toLowerCase().includes(q);
+      const matchName = (ev.itemName || '').toLowerCase().includes(q);
+      const matchCat = (ev.category || '').toLowerCase().includes(q);
+      const matchUser = (ev.user || '').toLowerCase().includes(q);
+      const matchReason = (ev.reason || '').toLowerCase().includes(q);
+      const matchLoc = (ev.location || '').toLowerCase().includes(q);
+      const matchDetails = (ev.details || '').toLowerCase().includes(q);
+      if (!matchSku && !matchName && !matchCat && !matchUser && !matchReason && !matchLoc && !matchDetails) return false;
     }
 
     return true;
   });
 
   activityCurrentPage = 1;
+  stockMovementsLimit = 50;
 }
 
 function setActivityRange(range) {
@@ -3647,12 +5012,53 @@ function toggleActivityFilterPanel() {
   lucide.createIcons();
 }
 
+function updateStockMovementsFilterButtons() {
+  const allBtn = document.getElementById('stockMovementsFilter_ALL');
+  const inBtn = document.getElementById('stockMovementsFilter_STOCK_IN');
+  const outBtn = document.getElementById('stockMovementsFilter_STOCK_OUT');
+
+  const isIn = stockMovementsFilter === 'STOCK_IN';
+  const isOut = stockMovementsFilter === 'STOCK_OUT';
+  const isAll = !isIn && !isOut;
+
+  if (allBtn) {
+    allBtn.className = isAll
+      ? "px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-2xs transition-all cursor-pointer"
+      : "px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition-all cursor-pointer";
+  }
+  if (inBtn) {
+    inBtn.className = isIn
+      ? "px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-600 text-white shadow-2xs transition-all cursor-pointer flex items-center gap-1"
+      : "px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 hover:text-emerald-700 transition-all cursor-pointer flex items-center gap-1";
+  }
+  if (outBtn) {
+    outBtn.className = isOut
+      ? "px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-600 text-white shadow-2xs transition-all cursor-pointer flex items-center gap-1"
+      : "px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 hover:text-amber-700 transition-all cursor-pointer flex items-center gap-1";
+  }
+}
+
+function setStockMovementsFilter(mode) {
+  stockMovementsFilter = mode;
+  stockMovementsLimit = 50;
+  updateStockMovementsFilterButtons();
+  renderStockMovementsTable();
+  lucide.createIcons();
+}
+
 function resetAllActivityFilters() {
   const datePicker = document.getElementById('activityCustomDatePicker');
   if (datePicker) datePicker.value = '';
   const actionFilter = document.getElementById('activityActionFilter');
   if (actionFilter) actionFilter.value = 'ALL';
+  const searchInput = document.getElementById('activitySearchInput');
+  if (searchInput) searchInput.value = '';
+  const clearBtn = document.getElementById('clearActivitySearchBtn');
+  if (clearBtn) clearBtn.classList.add('hidden');
+  activitySearchQuery = '';
   selectedActivityAction = 'ALL';
+  stockMovementsFilter = 'ALL';
+  updateStockMovementsFilterButtons();
   setActivityRange('ALL');
 }
 
@@ -3689,11 +5095,13 @@ function clearActivitySearch() {
 }
 
 // --------------------------------------------------------------------------
-// RENDER ACTIVITY VIEW: KPIS, BREAKDOWN TABLE
+// RENDER ACTIVITY VIEW: KPIS, BREAKDOWN TABLE, STOCK MOVEMENTS DETAILS
 // --------------------------------------------------------------------------
 function renderActivityView() {
+  updateStockMovementsFilterButtons();
   renderActivityKpis();
   renderDailyBreakdownTable();
+  renderStockMovementsTable();
   lucide.createIcons();
 }
 
@@ -3705,12 +5113,15 @@ let dateModalSearchQuery = '';
 function openDateItemsModal(dateKey) {
   currentDateModalKey = dateKey;
   dateModalActionFilter = selectedActivityAction || 'ALL';
-  dateModalSearchQuery = '';
+  dateModalSearchQuery = activitySearchQuery || '';
 
   const searchInput = document.getElementById('dateItemsSearchInput');
-  if (searchInput) searchInput.value = '';
+  if (searchInput) searchInput.value = dateModalSearchQuery;
   const clearSearchBtn = document.getElementById('clearDateItemsSearchBtn');
-  if (clearSearchBtn) clearSearchBtn.classList.add('hidden');
+  if (clearSearchBtn) {
+    if (dateModalSearchQuery) clearSearchBtn.classList.remove('hidden');
+    else clearSearchBtn.classList.add('hidden');
+  }
 
   const modal = document.getElementById('dateItemsModal');
   const titleEl = document.getElementById('dateItemsModalTitle');
@@ -3743,14 +5154,26 @@ function setDateModalActionFilter(action) {
 }
 
 function updateDateModalActionButtons() {
-  const actions = ['ALL', 'ADDED', 'MODIFIED', 'DELETED'];
+  const actions = ['ALL', 'STOCK_IN', 'STOCK_OUT', 'ADDED', 'MODIFIED', 'DELETED'];
   actions.forEach(act => {
     const btn = document.getElementById(`modalActionBtn_${act}`);
     if (!btn) return;
     if (dateModalActionFilter === act) {
-      btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white shadow-2xs cursor-pointer transition-colors";
+      if (act === 'STOCK_IN') {
+        btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600 text-white shadow-2xs cursor-pointer transition-colors";
+      } else if (act === 'STOCK_OUT') {
+        btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-600 text-white shadow-2xs cursor-pointer transition-colors";
+      } else {
+        btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white shadow-2xs cursor-pointer transition-colors";
+      }
     } else {
-      btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer transition-colors";
+      if (act === 'STOCK_IN') {
+        btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-pointer transition-colors";
+      } else if (act === 'STOCK_OUT') {
+        btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-amber-50 text-amber-800 border border-amber-200 cursor-pointer transition-colors";
+      } else {
+        btn.className = "px-2.5 py-1 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer transition-colors";
+      }
     }
   });
 }
@@ -3791,17 +5214,29 @@ function renderDateModalItems() {
 
   if (dateModalSearchQuery) {
     const q = dateModalSearchQuery.toLowerCase();
-    filtered = filtered.filter(ev => 
+    filtered = filtered.filter(ev =>
       (ev.sku && ev.sku.toLowerCase().includes(q)) ||
       (ev.itemName && ev.itemName.toLowerCase().includes(q)) ||
       (ev.category && ev.category.toLowerCase().includes(q)) ||
       (ev.model && ev.model.toLowerCase().includes(q)) ||
-      (ev.user && ev.user.toLowerCase().includes(q))
+      (ev.user && ev.user.toLowerCase().includes(q)) ||
+      (ev.reason && ev.reason.toLowerCase().includes(q)) ||
+      (ev.location && ev.location.toLowerCase().includes(q)) ||
+      (ev.details && ev.details.toLowerCase().includes(q))
     );
   }
 
   if (subEl) {
-    subEl.textContent = `${filtered.length} of ${allDateEvents.length} events recorded on this date`;
+    let totalIn = 0;
+    let totalOut = 0;
+    filtered.forEach(ev => {
+      if (ev.action === 'STOCK_IN') totalIn += (Number(ev.qtyChanged || ev.quantity) || 0);
+      else if (ev.action === 'STOCK_OUT') totalOut += (Number(ev.qtyChanged || ev.quantity) || 0);
+    });
+    const stockSummary = (totalIn > 0 || totalOut > 0)
+      ? ` • Stock IN: +${totalIn.toLocaleString()} | Stock OUT: -${totalOut.toLocaleString()}`
+      : '';
+    subEl.textContent = `${filtered.length} of ${allDateEvents.length} events recorded on this date${stockSummary}`;
   }
   if (countEl) countEl.textContent = `${filtered.length} event${filtered.length === 1 ? '' : 's'}`;
 
@@ -3812,10 +5247,13 @@ function renderDateModalItems() {
 
   let html = '';
   filtered.forEach(ev => {
-    if (ev.action === 'ADDED' || ev.action === 'STOCK_ADDED' || ev.action === 'STOCK_IN') {
-      actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">' + (ev.action === 'ADDED' ? 'Added' : '+Stock In') + '</span>';
-    } else if (ev.action === 'STOCK_DEDUCTED' || ev.action === 'STOCK_OUT') {
-      actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">-Stock Out</span>';
+    let actionBadge = '';
+    if (ev.action === 'STOCK_IN' || ev.action === 'STOCK_ADDED') {
+      actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">+ Stock IN</span>';
+    } else if (ev.action === 'STOCK_OUT' || ev.action === 'STOCK_DEDUCTED') {
+      actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">- Stock OUT</span>';
+    } else if (ev.action === 'ADDED') {
+      actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-800 border border-teal-200">Added</span>';
     } else if (ev.action === 'MODIFIED') {
       actionBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Updated</span>';
     } else if (ev.action === 'DELETED') {
@@ -3836,6 +5274,29 @@ function renderDateModalItems() {
 
     const safeKey = escapeHtml(ev.itemKey || '').replace(/'/g, "\\'");
 
+    // Quantity cell: highlight +qty / -qty and prev -> new for Stock IN / OUT
+    let qtyCellHtml = `<span class="font-bold text-slate-800">${escapeHtml(String(ev.quantity ?? '-'))}</span>`;
+    if (ev.action === 'STOCK_IN' || ev.action === 'STOCK_OUT') {
+      const isIn = ev.action === 'STOCK_IN';
+      const qVal = Number(ev.qtyChanged || ev.quantity || 0) || 0;
+      const hasFlow = ev.previousQty !== null && ev.previousQty !== undefined && ev.newQty !== null && ev.newQty !== undefined;
+      qtyCellHtml = `
+        <div class="inline-flex flex-col items-center">
+          <span class="font-extrabold ${isIn ? 'text-emerald-700' : 'text-amber-700'}">
+            ${isIn ? '+' : '-'}${qVal.toLocaleString()}
+          </span>
+          ${hasFlow ? `<span class="text-[10px] text-slate-400 font-medium">${ev.previousQty} ➔ ${ev.newQty}</span>` : ''}
+        </div>
+      `;
+    }
+
+    const metaParts = [];
+    if (ev.reason) metaParts.push(escapeHtml(ev.reason));
+    if (ev.location) metaParts.push(`Loc: ${escapeHtml(ev.location)}`);
+    const metaSubHtml = metaParts.length > 0
+      ? `<div class="text-[10px] text-slate-500 mt-0.5 truncate max-w-[240px]">${metaParts.join(' • ')}</div>`
+      : '';
+
     html += `
       <tr class="hover:bg-slate-50 transition-colors">
         <td class="py-2.5 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
@@ -3851,9 +5312,10 @@ function renderDateModalItems() {
               <div class="font-bold text-slate-900 truncate max-w-[200px] hover:text-blue-600 cursor-pointer" onclick="openDetailDrawer('${safeKey}')">
                 ${escapeHtml(ev.itemName || 'Unnamed Item')}
               </div>
-              <div class="text-[10px] font-mono text-slate-500 truncate max-w-[150px]">
+              <div class="text-[10px] font-mono text-slate-500 truncate max-w-[160px]">
                 SKU: ${escapeHtml(ev.sku || '-')}
               </div>
+              ${metaSubHtml}
             </div>
           </div>
         </td>
@@ -3861,13 +5323,13 @@ function renderDateModalItems() {
           <div>${escapeHtml(ev.category || '-')}</div>
           <div class="text-[10px] text-slate-400">${escapeHtml(ev.model || '-')}</div>
         </td>
-        <td class="py-2.5 px-3 text-center font-bold text-slate-800">
-          ${ev.quantity ?? '-'}
+        <td class="py-2.5 px-3 text-center whitespace-nowrap">
+          ${qtyCellHtml}
         </td>
         <td class="py-2.5 px-3 text-right font-semibold text-slate-900 whitespace-nowrap">
           ${priceFormatted}
         </td>
-        <td class="py-2.5 px-3 hidden sm:table-cell text-slate-600 whitespace-nowrap">
+        <td class="py-2.5 px-3 hidden sm:table-cell text-slate-700 font-medium whitespace-nowrap">
           ${escapeHtml(ev.user || 'Admin')}
         </td>
         <td class="py-2.5 px-3 text-right whitespace-nowrap">
@@ -3889,11 +5351,17 @@ function renderActivityKpis() {
   let added = 0;
   let modified = 0;
   let deleted = 0;
+  let stockInUnits = 0;
+  let stockOutUnits = 0;
+  const activeDates = new Set();
 
   filteredActivityEvents.forEach(ev => {
+    if (ev.dateKey) activeDates.add(ev.dateKey);
     if (ev.action === 'ADDED') added++;
     else if (ev.action === 'MODIFIED') modified++;
     else if (ev.action === 'DELETED') deleted++;
+    else if (ev.action === 'STOCK_IN') stockInUnits += (Number(ev.qtyChanged || ev.quantity) || 0);
+    else if (ev.action === 'STOCK_OUT') stockOutUnits += (Number(ev.qtyChanged || ev.quantity) || 0);
   });
 
   const elAdded = document.getElementById('activityStatAdded');
@@ -3904,26 +5372,24 @@ function renderActivityKpis() {
   if (elAdded) elAdded.textContent = added.toLocaleString();
   if (elMod) elMod.textContent = modified.toLocaleString();
   if (elDel) elDel.textContent = deleted.toLocaleString();
-
-  const activeDaysCount = selectedActivityRange !== 'ALL'
-    ? (filteredActivityEvents.length > 0 ? 1 : 0)
-    : (selectedActivityAction !== 'ALL'
-        ? dailyActivityGroups.filter(g => {
-            if (selectedActivityAction === 'ADDED') return g.addedCount > 0;
-            if (selectedActivityAction === 'MODIFIED') return g.modifiedCount > 0;
-            if (selectedActivityAction === 'DELETED') return g.deletedCount > 0;
-            return true;
-          }).length
-        : dailyActivityGroups.length);
-  if (elDays) elDays.textContent = activeDaysCount.toLocaleString();
+  if (elDays) elDays.textContent = activeDates.size.toLocaleString();
 
   const todayKey = toDateKey(new Date());
   const todayGroup = dailyActivityGroups.find(g => g.dateKey === todayKey);
   const todayAddedCount = todayGroup ? todayGroup.addedCount : 0;
   const trendEl = document.getElementById('activityStatAddedTrend');
   if (trendEl) {
-    trendEl.textContent = `+${todayAddedCount} added today`;
+    trendEl.textContent = `+${todayAddedCount} new today • IN +${stockInUnits.toLocaleString()} / OUT -${stockOutUnits.toLocaleString()}`;
   }
+}
+
+function formatDailyUserSummary(grp) {
+  const names = Object.entries(grp.users || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([name]) => escapeHtml(name))
+    .join(', ');
+  return names || '-';
 }
 
 function renderDailyBreakdownTable() {
@@ -3932,34 +5398,59 @@ function renderDailyBreakdownTable() {
   const countEl = document.getElementById('dailyBreakdownCount');
   if (!tbody) return;
 
-  // Filter to only the picked date if a date is selected
-  let displayedGroups = selectedActivityRange !== 'ALL'
-    ? dailyActivityGroups.filter(grp => grp.dateKey === selectedActivityRange)
-    : dailyActivityGroups;
-
-  if (selectedActivityAction !== 'ALL') {
-    if (selectedActivityAction === 'ADDED') {
-      displayedGroups = displayedGroups.filter(grp => grp.addedCount > 0);
-    } else if (selectedActivityAction === 'MODIFIED') {
-      displayedGroups = displayedGroups.filter(grp => grp.modifiedCount > 0);
-    } else if (selectedActivityAction === 'DELETED') {
-      displayedGroups = displayedGroups.filter(grp => grp.deletedCount > 0);
+  // Build displayed date groups directly from filteredActivityEvents so every
+  // row's counts, categories, users, and TOTAL CHANGES match the View Items popup 100%.
+  const filteredGroupMap = {};
+  filteredActivityEvents.forEach((ev) => {
+    const dKey = ev.dateKey;
+    if (!dKey) return;
+    if (!filteredGroupMap[dKey]) {
+      filteredGroupMap[dKey] = {
+        dateKey: dKey,
+        displayDate: formatDisplayDate(dKey),
+        relativeLabel: getRelativeDateLabel(dKey),
+        addedCount: 0,
+        modifiedCount: 0,
+        deletedCount: 0,
+        stockInCount: 0,
+        stockOutCount: 0,
+        totalCount: 0,
+        categories: {},
+        users: {}
+      };
     }
-  }
 
-  if (activitySearchQuery) {
-    const matchingDates = new Set(filteredActivityEvents.map(ev => ev.dateKey));
-    displayedGroups = displayedGroups.filter(grp => matchingDates.has(grp.dateKey));
-  }
+    const grp = filteredGroupMap[dKey];
+    grp.totalCount++;
+
+    if (ev.action === 'ADDED') grp.addedCount++;
+    else if (ev.action === 'MODIFIED') grp.modifiedCount++;
+    else if (ev.action === 'DELETED') grp.deletedCount++;
+    else if (ev.action === 'STOCK_IN') grp.stockInCount++;
+    else if (ev.action === 'STOCK_OUT') grp.stockOutCount++;
+
+    if (ev.category) {
+      grp.categories[ev.category] = (grp.categories[ev.category] || 0) + 1;
+    }
+    const uName = (ev.user || '').trim() || 'Admin';
+    grp.users[uName] = (grp.users[uName] || 0) + 1;
+  });
+
+  const displayedGroups = Object.values(filteredGroupMap).sort((a, b) =>
+    b.dateKey.localeCompare(a.dateKey)
+  );
 
   if (displayedGroups.length === 0) {
+    const actionLabel = selectedActivityAction === 'STOCK_IN'
+      ? 'Stock IN'
+      : (selectedActivityAction === 'STOCK_OUT' ? 'Stock OUT' : selectedActivityAction.toLowerCase());
     let dateMsg = 'No activity dates recorded yet';
     if (selectedActivityRange !== 'ALL' && selectedActivityAction !== 'ALL') {
-      dateMsg = `No ${selectedActivityAction.toLowerCase()} activity recorded for ${escapeHtml(selectedActivityRange)}`;
+      dateMsg = `No ${actionLabel} activity recorded for ${escapeHtml(selectedActivityRange)}`;
     } else if (selectedActivityRange !== 'ALL') {
       dateMsg = `No activity recorded for ${escapeHtml(selectedActivityRange)}`;
     } else if (selectedActivityAction !== 'ALL') {
-      dateMsg = `No ${selectedActivityAction.toLowerCase()} activity recorded`;
+      dateMsg = `No ${actionLabel} activity recorded`;
     } else if (activitySearchQuery) {
       dateMsg = `No activity dates found matching "${escapeHtml(activitySearchQuery)}"`;
     }
@@ -3974,30 +5465,35 @@ function renderDailyBreakdownTable() {
   let totalAdded = 0;
   let totalModified = 0;
   let totalDeleted = 0;
+  let totalChangesAll = 0;
 
   let html = '';
   displayedGroups.forEach((grp) => {
     totalAdded += grp.addedCount;
     totalModified += grp.modifiedCount;
     totalDeleted += grp.deletedCount;
+    totalChangesAll += grp.totalCount;
 
     const isToday = grp.relativeLabel === 'Today';
     const isYesterday = grp.relativeLabel === 'Yesterday';
     const isSelected = selectedActivityRange === grp.dateKey;
 
-    // Top 2 categories
-    const catEntries = Object.entries(grp.categories).sort((a, b) => b[1] - a[1]).slice(0, 2);
+    // Top 2 categories from the filtered events on this date
+    const catEntries = Object.entries(grp.categories || {}).sort((a, b) => b[1] - a[1]).slice(0, 2);
     const catStr = catEntries.map(e => `${escapeHtml(e[0])} (${e[1]})`).join(', ') || '-';
 
-    // Top 2 users
-    const userEntries = Object.entries(grp.users).sort((a, b) => b[1] - a[1]).slice(0, 2);
-    const userStr = userEntries.map(e => `${escapeHtml(e[0])} (${e[1]})`).join(', ') || 'Admin';
+    const userSummaryHtml = formatDailyUserSummary(grp);
 
-    const totalChanges = grp.addedCount + grp.modifiedCount + grp.deletedCount;
+    const stockSubParts = [];
+    if (grp.stockInCount > 0) stockSubParts.push(`${grp.stockInCount} IN`);
+    if (grp.stockOutCount > 0) stockSubParts.push(`${grp.stockOutCount} OUT`);
+    const totalSubHtml = stockSubParts.length > 0
+      ? `<div class="text-[10px] text-slate-500 font-medium mt-0.5">${stockSubParts.join(' • ')}</div>`
+      : '';
 
     html += `
       <tr class="hover:bg-slate-50/80 transition-colors ${isSelected ? 'bg-blue-50/50' : ''}">
-        <td class="py-3 px-4 sm:px-6">
+        <td class="py-3 px-4 sm:px-6 whitespace-nowrap">
           <div class="flex items-center gap-2">
             <span class="font-bold text-slate-900">${escapeHtml(grp.displayDate)}</span>
             ${isToday ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Today</span>' : ''}
@@ -4005,12 +5501,12 @@ function renderDailyBreakdownTable() {
           </div>
         </td>
         <td class="py-3 px-4 text-center">
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${grp.addedCount > 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'text-slate-400 bg-slate-50'}">
             +${grp.addedCount}
           </span>
         </td>
         <td class="py-3 px-4 text-center">
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${grp.modifiedCount > 0 ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'text-slate-400 bg-slate-50'}">
             ${grp.modifiedCount}
           </span>
         </td>
@@ -4020,17 +5516,20 @@ function renderDailyBreakdownTable() {
           </span>
         </td>
         <td class="py-3 px-4 text-center">
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-slate-100 text-slate-800 border border-slate-200">
-            ${totalChanges.toLocaleString()}
-          </span>
+          <div class="inline-flex flex-col items-center">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-slate-100 text-slate-800 border border-slate-200">
+              ${grp.totalCount.toLocaleString()}
+            </span>
+            ${totalSubHtml}
+          </div>
         </td>
         <td class="py-3 px-4 hidden md:table-cell text-slate-600 truncate max-w-[180px]">
           ${catStr}
         </td>
-        <td class="py-3 px-4 hidden sm:table-cell text-slate-600">
-          ${userStr}
+        <td class="py-3 px-4 hidden sm:table-cell text-slate-600 max-w-[240px]">
+          <div class="text-xs leading-snug">${userSummaryHtml}</div>
         </td>
-        <td class="py-3 px-4 text-right">
+        <td class="py-3 px-4 text-right whitespace-nowrap">
           <button
             onclick="openDateItemsModal('${grp.dateKey}')"
             class="px-2.5 py-1 text-xs font-semibold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors cursor-pointer"
@@ -4046,7 +5545,6 @@ function renderDailyBreakdownTable() {
   tbody.innerHTML = html;
 
   if (tfoot) {
-    const totalChangesAll = totalAdded + totalModified + totalDeleted;
     const footerLabel = selectedActivityRange !== 'ALL'
       ? `Total for Selected Date`
       : `Total Across ${displayedGroups.length} Dates`;
@@ -4062,6 +5560,194 @@ function renderDailyBreakdownTable() {
         <td class="py-3 px-4 text-right text-slate-400">${selectedActivityRange !== 'ALL' ? '1 Date' : `${displayedGroups.length} Dates`}</td>
       </tr>
     `;
+  }
+}
+
+function loadMoreStockMovements() {
+  stockMovementsLimit += 50;
+  renderStockMovementsTable();
+  lucide.createIcons();
+}
+
+function renderStockMovementsTable() {
+  const tbody = document.getElementById('stockMovementsTableBody');
+  const titleEl = document.getElementById('stockMovementsTitle');
+  const subEl = document.getElementById('stockMovementsSubtitle');
+  const totalInEl = document.getElementById('stockMovementsTotalInBadge');
+  const totalOutEl = document.getElementById('stockMovementsTotalOutBadge');
+  const countEl = document.getElementById('stockMovementsCountBadge');
+  const loadMoreWrap = document.getElementById('stockMovementsLoadMoreWrap');
+  if (!tbody) return;
+
+  const todayKey = toDateKey(new Date());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = toDateKey(yesterday);
+  const d7 = new Date();
+  d7.setDate(d7.getDate() - 7);
+  const d7Key = toDateKey(d7);
+  const d30 = new Date();
+  d30.setDate(d30.getDate() - 30);
+  const d30Key = toDateKey(d30);
+
+  const stockEvents = computedActivityEvents.filter((ev) => {
+    if (ev.action !== 'STOCK_IN' && ev.action !== 'STOCK_OUT') return false;
+
+    if (stockMovementsFilter !== 'ALL' && ev.action !== stockMovementsFilter) {
+      return false;
+    }
+
+    if (selectedActivityRange === 'TODAY') {
+      if (ev.dateKey !== todayKey) return false;
+    } else if (selectedActivityRange === 'YESTERDAY') {
+      if (ev.dateKey !== yesterdayKey) return false;
+    } else if (selectedActivityRange === '7DAYS') {
+      if (ev.dateKey < d7Key) return false;
+    } else if (selectedActivityRange === '30DAYS') {
+      if (ev.dateKey < d30Key) return false;
+    } else if (selectedActivityRange !== 'ALL') {
+      if (ev.dateKey !== selectedActivityRange) return false;
+    }
+
+    if (activitySearchQuery) {
+      const q = activitySearchQuery.toLowerCase();
+      const matchSku = (ev.sku || '').toLowerCase().includes(q);
+      const matchName = (ev.itemName || '').toLowerCase().includes(q);
+      const matchCat = (ev.category || '').toLowerCase().includes(q);
+      const matchUser = (ev.user || '').toLowerCase().includes(q);
+      const matchReason = (ev.reason || '').toLowerCase().includes(q);
+      const matchLoc = (ev.location || '').toLowerCase().includes(q);
+      const matchDetails = (ev.details || '').toLowerCase().includes(q);
+      if (!matchSku && !matchName && !matchCat && !matchUser && !matchReason && !matchLoc && !matchDetails) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  let sumIn = 0;
+  let sumOut = 0;
+  stockEvents.forEach(ev => {
+    const q = Number(ev.qtyChanged || ev.quantity || 0) || 0;
+    if (ev.action === 'STOCK_IN') sumIn += q;
+    else sumOut += q;
+  });
+
+  if (titleEl) {
+    if (stockMovementsFilter === 'STOCK_IN') {
+      titleEl.textContent = 'Stock IN (+) Quantity Details';
+    } else if (stockMovementsFilter === 'STOCK_OUT') {
+      titleEl.textContent = 'Stock OUT (-) Quantity Details';
+    } else {
+      titleEl.textContent = 'Stock IN / OUT Quantity Details';
+    }
+  }
+  if (subEl) {
+    const dateNote = selectedActivityRange !== 'ALL' ? ` • Date: ${selectedActivityRange}` : '';
+    subEl.textContent = `Quantity added / deducted, staff member, reason & location${dateNote}`;
+  }
+  if (totalInEl) {
+    totalInEl.textContent = `IN: +${sumIn.toLocaleString()}`;
+    totalInEl.classList.toggle('hidden', stockMovementsFilter === 'STOCK_OUT');
+  }
+  if (totalOutEl) {
+    totalOutEl.textContent = `OUT: -${sumOut.toLocaleString()}`;
+    totalOutEl.classList.toggle('hidden', stockMovementsFilter === 'STOCK_IN');
+  }
+  if (countEl) {
+    countEl.textContent = `${stockEvents.length.toLocaleString()} record${stockEvents.length === 1 ? '' : 's'}`;
+  }
+
+  if (stockEvents.length === 0) {
+    let emptyMsg = 'No Stock IN / OUT movements recorded yet';
+    if (stockMovementsFilter === 'STOCK_IN') emptyMsg = 'No Stock IN movements found for the selected filter';
+    else if (stockMovementsFilter === 'STOCK_OUT') emptyMsg = 'No Stock OUT movements found for the selected filter';
+    tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400 font-medium">${emptyMsg}</td></tr>`;
+    if (loadMoreWrap) loadMoreWrap.classList.add('hidden');
+    return;
+  }
+
+  const visibleEvents = stockEvents.slice(0, stockMovementsLimit);
+  let html = '';
+
+  visibleEvents.forEach((ev) => {
+    const isIn = ev.action === 'STOCK_IN';
+    const qtyVal = Number(ev.qtyChanged || ev.quantity || 0) || 0;
+    const hasFlow = ev.previousQty !== null && ev.previousQty !== undefined && ev.newQty !== null && ev.newQty !== undefined;
+    const safeKey = escapeHtml(ev.itemKey || '').replace(/'/g, "\\'");
+
+    const typeBadge = isIn
+      ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">+ IN</span>`
+      : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">- OUT</span>`;
+
+    const photoSrc = formatPhotoSrc(ev.photo_url);
+    const photoHtml = photoSrc
+      ? `<img src="${photoSrc}" alt="${escapeHtml(ev.itemName)}" class="w-8 h-8 rounded-lg object-cover bg-slate-100 border border-slate-200 shrink-0 cursor-pointer" onclick="openLightbox('${photoSrc}')" />`
+      : `<div class="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0"><i data-lucide="package" class="w-3.5 h-3.5"></i></div>`;
+
+    const reasonText = ev.reason ? escapeHtml(ev.reason) : '';
+    const locationBadge = ev.location
+      ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 ml-1">${escapeHtml(ev.location)}</span>`
+      : '';
+    const fallbackDetails = !reasonText && !ev.location && ev.details
+      ? `<span class="text-slate-500">${escapeHtml(ev.details)}</span>`
+      : '';
+    const detailsHtml = (reasonText || locationBadge || fallbackDetails)
+      ? `<div class="text-xs text-slate-700">${reasonText}${locationBadge}${fallbackDetails}</div>`
+      : `<span class="text-slate-400">-</span>`;
+
+    html += `
+      <tr class="hover:bg-slate-50/80 transition-colors">
+        <td class="py-2.5 px-4 whitespace-nowrap">
+          <div class="font-semibold text-slate-800">${escapeHtml(formatDisplayDate(ev.dateKey))}</div>
+          <div class="text-[10px] font-mono text-slate-400">${escapeHtml(ev.timeStr || '--:--')}</div>
+        </td>
+        <td class="py-2.5 px-3 text-center whitespace-nowrap">
+          ${typeBadge}
+        </td>
+        <td class="py-2.5 px-4">
+          <div class="flex items-center gap-2.5">
+            ${photoHtml}
+            <div class="min-w-0">
+              <div class="font-bold text-slate-900 truncate max-w-[220px] hover:text-blue-600 cursor-pointer" onclick="openDetailDrawer('${safeKey}')">
+                ${escapeHtml(ev.itemName || 'Item')}
+              </div>
+              <div class="text-[10px] font-mono text-slate-500 truncate max-w-[180px]">
+                SKU: ${escapeHtml(ev.sku || '-')}
+              </div>
+            </div>
+          </div>
+        </td>
+        <td class="py-2.5 px-3 text-center whitespace-nowrap">
+          <div class="inline-flex flex-col items-center">
+            <span class="text-sm font-extrabold ${isIn ? 'text-emerald-700' : 'text-amber-800'}">
+              ${isIn ? '+' : '-'}${qtyVal.toLocaleString()}
+            </span>
+            ${hasFlow ? `<span class="text-[10px] font-medium text-slate-500">${ev.previousQty} ➔ ${ev.newQty}</span>` : ''}
+          </div>
+        </td>
+        <td class="py-2.5 px-3 whitespace-nowrap">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">
+            <i data-lucide="user" class="w-3 h-3 text-slate-500"></i>
+            <span>${escapeHtml(ev.user || 'Admin')}</span>
+          </span>
+        </td>
+        <td class="py-2.5 px-4 hidden md:table-cell max-w-[280px]">
+          ${detailsHtml}
+        </td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html;
+
+  if (loadMoreWrap) {
+    if (stockEvents.length > visibleEvents.length) {
+      loadMoreWrap.classList.remove('hidden');
+    } else {
+      loadMoreWrap.classList.add('hidden');
+    }
   }
 }
 
@@ -4083,9 +5769,14 @@ function exportActivityToCsv() {
     "Item Name",
     "Category",
     "Model",
-    "Quantity",
+    "Qty Changed",
+    "Previous Qty",
+    "New Qty",
     "Price",
     "Recorded By",
+    "Reason",
+    "Location",
+    "Details",
     "Database Key"
   ];
 
@@ -4098,9 +5789,14 @@ function exportActivityToCsv() {
     `"${(ev.itemName || '').replace(/"/g, '""')}"`,
     `"${(ev.category || '').replace(/"/g, '""')}"`,
     `"${(ev.model || '').replace(/"/g, '""')}"`,
-    ev.quantity,
+    ev.action === 'STOCK_OUT' ? -(Number(ev.qtyChanged || ev.quantity) || 0) : (ev.qtyChanged ?? ev.quantity ?? 0),
+    ev.previousQty ?? '',
+    ev.newQty ?? '',
     ev.price,
     `"${(ev.user || '').replace(/"/g, '""')}"`,
+    `"${(ev.reason || '').replace(/"/g, '""')}"`,
+    `"${(ev.location || '').replace(/"/g, '""')}"`,
+    `"${(ev.details || '').replace(/"/g, '""')}"`,
     `"${ev.itemKey || ''}"`
   ]);
 
@@ -4135,6 +5831,10 @@ function handleEditModalDeleteClick() {
 }
 
 function openDeleteModal(itemKey) {
+  if (!canCurrentUserDeleteItems()) {
+    showToast("Permission denied: Only Admin or Stock Manager can delete items.", "error");
+    return;
+  }
   pendingDeleteItemKey = itemKey;
   const item = allItems.find(x => x._key === itemKey);
   if (!item) return;
@@ -4160,6 +5860,11 @@ function closeDeleteModal() {
 
 async function executeDeleteItem() {
   if (!pendingDeleteItemKey) return;
+  if (!canCurrentUserDeleteItems()) {
+    showToast("Permission denied: Only Admin or Stock Manager can delete items.", "error");
+    closeDeleteModal();
+    return;
+  }
   const key = pendingDeleteItemKey;
   const item = allItems.find(x => x._key === key);
   const confirmBtn = document.getElementById('confirmDeleteBtn');
@@ -4172,6 +5877,9 @@ async function executeDeleteItem() {
 
   const activePath = window.currentDbPath || 'vijaya_holding/items';
   const targetPath = `${activePath}/${key}`;
+  const actorName = getAuthenticatedUserName();
+  const actorUid = getAuthenticatedUserId();
+  const now = Date.now();
   const logPayload = {
     action: 'DELETED',
     item_key: key,
@@ -4180,10 +5888,12 @@ async function executeDeleteItem() {
     category: item?.category || '',
     quantity: item?.quantity || item?.itemQuantity || 0,
     price: item?.price || item?.itemRetailPrice || 0,
-    timestamp: Date.now(),
-    created_at: Date.now(),
-    user: 'Admin',
-    details: 'Item deleted from inventory dashboard'
+    timestamp: now,
+    created_at: now,
+    user: actorName,
+    user_name: actorName,
+    user_id: actorUid,
+    details: `Item deleted from inventory dashboard by ${actorName}`
   };
 
   try {
@@ -4293,6 +6003,25 @@ window.addEventListener('keydown', (e) => {
     if ((e.key === 'ArrowRight' || e.key === 'ArrowDown') && (e.altKey || e.ctrlKey)) {
       e.preventDefault();
       navigateQuickPrice(1);
+      return;
+    }
+  }
+
+  // Handle Escape cleanly for Edit Modal in-place views (Confirm -> Stock IN/OUT -> Edit)
+  if (e.key === 'Escape') {
+    const editModalEl = document.getElementById('editModal');
+    if (editModalEl && !editModalEl.classList.contains('hidden')) {
+      const confirmView = document.getElementById('webStockConfirmView');
+      if (confirmView && !confirmView.classList.contains('hidden')) {
+        closeWebStockConfirmModal();
+        return;
+      }
+      const stockView = document.getElementById('webStockInOutView');
+      if (stockView && !stockView.classList.contains('hidden')) {
+        closeWebStockInOutModal();
+        return;
+      }
+      closeEditModal();
       return;
     }
   }
@@ -4473,7 +6202,7 @@ function renderApprovalModalList() {
   listEl.innerHTML = pending.map((it) => {
     const key = it._key || '';
     const name = it.item_name || 'Unnamed Item';
-    const sku = it.sku || it.item_code || '-';
+    const sku = it.numeric_sku || it.sku || it.item_code || '-';
     const category = it.category || '';
     const model = it.model || '';
     const qtyNum = getItemQtyNumber(it);
@@ -4573,9 +6302,10 @@ async function removeAdminApprovalFlag(key) {
     need_admin_approval: false,
     admin_approval_comment: '',
     admin_approval_cleared_at: Date.now(),
-    admin_approval_cleared_by: 'admin',
+    admin_approval_cleared_by: getAuthenticatedUserName(),
     updated_at: Date.now(),
-    updated_by: 'admin'
+    updated_by: getAuthenticatedUserName(),
+    updated_by_uid: getAuthenticatedUserId()
   };
 
   // 1. Update local state immediately
@@ -4631,6 +6361,1067 @@ async function removeAdminApprovalFlag(key) {
   } else {
     await fallbackPatch();
   }
+}
+
+// --------------------------------------------------------------------------
+// WEB STOCK IN / OUT PANEL (Mirrors Mobile Stock In/Out Sheet)
+// --------------------------------------------------------------------------
+const WEB_STOCK_USERS_KEY = 'wijaya_stock_user_names';
+const WEB_STOCK_LAST_USER_KEY = 'wijaya_stock_last_user';
+const WEB_STOCK_RESERVATION_TTL_MS = 3 * 60 * 1000; // 3 minutes
+const WEB_STOCK_HEARTBEAT_MS = 45 * 1000; // 45 seconds
+
+const WEB_STOCK_IN_PRESETS = [
+  'Supplier Delivery',
+  'Customer Return',
+  'Branch Transfer In',
+  'Stock Audit (+)',
+];
+
+const WEB_STOCK_OUT_PRESETS = [
+  'Job Issue',
+  'Customer Sale',
+  'Technician Use',
+  'Damaged / Defective',
+  'Branch Transfer Out',
+];
+
+let webStockState = {
+  itemKey: '',
+  item: null,
+  isStockIn: true,
+  liveDbQty: 0,
+  sessionId: '',
+  otherReservedQty: 0,
+  otherReservedLabel: '',
+  myReservedQty: 0,
+  hasReservedInSession: false,
+  reservationCommitted: false,
+  isSubmitting: false,
+  reserveSeq: 0,
+  reserveDebounceTimer: null,
+  heartbeatTimer: null,
+  itemRef: null,
+  itemListener: null,
+  resRef: null,
+  resListener: null,
+  locationSuggestions: [],
+};
+
+function createWebReservationSessionId() {
+  const rand = Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
+  return `web_res_${Date.now()}_${rand}`;
+}
+
+function getSavedWebStockUsers() {
+  const seen = new Set();
+  const list = [];
+
+  const pushName = (raw) => {
+    const clean = String(raw || '').trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    if (seen.has(lower)) return;
+    seen.add(lower);
+    list.push(clean);
+  };
+
+  try {
+    const last = localStorage.getItem(WEB_STOCK_LAST_USER_KEY);
+    if (last) pushName(last);
+    const stored = JSON.parse(localStorage.getItem(WEB_STOCK_USERS_KEY) || '[]');
+    if (Array.isArray(stored)) {
+      stored.forEach(pushName);
+    }
+  } catch (_) {}
+
+  // Also seed suggestions from existing stock_logs / activity_logs
+  [...(stockLogs || []), ...(activityLogs || [])].forEach((log) => {
+    const u = String(log.user_name || log.user || '').trim();
+    if (u && u.toLowerCase() !== 'staff member') {
+      pushName(u);
+    }
+  });
+
+  return list.slice(0, 12);
+}
+
+function saveWebStockUserName(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return;
+  try {
+    localStorage.setItem(WEB_STOCK_LAST_USER_KEY, clean);
+    let stored = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(WEB_STOCK_USERS_KEY) || '[]');
+      if (Array.isArray(parsed)) stored = parsed;
+    } catch (_) {}
+    const filtered = stored.filter(
+      (n) => String(n || '').trim().toLowerCase() !== clean.toLowerCase()
+    );
+    filtered.unshift(clean);
+    localStorage.setItem(WEB_STOCK_USERS_KEY, JSON.stringify(filtered.slice(0, 15)));
+  } catch (_) {}
+}
+
+function renderWebStockUserSuggestions() {
+  const input = document.getElementById('webStockUserName');
+  const datalist = document.getElementById('webStockUserNameList');
+  const chipsWrap = document.getElementById('webStockUserChips');
+  const clearBtn = document.getElementById('webStockUserClearBtn');
+  const currentVal = input ? input.value.trim() : '';
+
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', !currentVal);
+  }
+
+  const users = getSavedWebStockUsers();
+  if (datalist) {
+    datalist.innerHTML = users
+      .map((u) => `<option value="${escapeHtml(u)}"></option>`)
+      .join('');
+  }
+
+  if (chipsWrap) {
+    if (users.length === 0) {
+      chipsWrap.classList.add('hidden');
+      chipsWrap.innerHTML = '';
+    } else {
+      chipsWrap.classList.remove('hidden');
+      chipsWrap.innerHTML = users
+        .slice(0, 8)
+        .map((u) => {
+          const isSelected = currentVal.toLowerCase() === u.toLowerCase();
+          const safeArg = escapeHtml(u).replace(/'/g, "\\'");
+          return `<button type="button" onclick="pickWebStockUserName('${safeArg}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+            isSelected
+              ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+              : 'bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border-slate-200'
+          }"><i data-lucide="user" class="w-3 h-3"></i><span>${escapeHtml(u)}</span></button>`;
+        })
+        .join('');
+      lucide.createIcons();
+    }
+  }
+}
+
+function pickWebStockUserName(name) {
+  const input = document.getElementById('webStockUserName');
+  if (input) input.value = name;
+  const errEl = document.getElementById('webStockUserError');
+  if (errEl) errEl.classList.add('hidden');
+  renderWebStockUserSuggestions();
+  updateWebStockPreviewUI();
+}
+
+function clearWebStockUserName() {
+  const input = document.getElementById('webStockUserName');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  renderWebStockUserSuggestions();
+  updateWebStockPreviewUI();
+}
+
+function handleWebStockUserInput() {
+  const errEl = document.getElementById('webStockUserError');
+  if (errEl) errEl.classList.add('hidden');
+  renderWebStockUserSuggestions();
+  updateWebStockPreviewUI();
+}
+
+function parseWebItemReservations(raw, excludeSessionId) {
+  if (!raw || typeof raw !== 'object') {
+    return { otherReservedQty: 0, reservedByLabel: '' };
+  }
+  const now = Date.now();
+  const excluded = String(excludeSessionId || '').trim();
+  let otherQty = 0;
+  const names = [];
+
+  Object.entries(raw).forEach(([sid, val]) => {
+    if (!val || typeof val !== 'object') return;
+    if (excluded && sid === excluded) return;
+    const qty = parseInt(val.qty, 10) || 0;
+    if (qty <= 0) return;
+    const exp = Number(val.expires_at || 0);
+    if (exp > 0 && exp <= now) return;
+    const upd = Number(val.updated_at || 0);
+    if (exp <= 0 && upd > 0 && upd + WEB_STOCK_RESERVATION_TTL_MS <= now) return;
+
+    otherQty += qty;
+    const u = String(val.user || 'Another user').trim() || 'Another user';
+    if (!names.includes(u)) names.push(u);
+  });
+
+  let label = '';
+  if (names.length === 1) label = names[0];
+  else if (names.length === 2) label = `${names[0]} & ${names[1]}`;
+  else if (names.length > 2) label = `${names[0]} +${names.length - 1} others`;
+
+  return { otherReservedQty: otherQty, reservedByLabel: label };
+}
+
+function getWebStockAvailableForMe() {
+  const diff = (Number(webStockState.liveDbQty) || 0) - (Number(webStockState.otherReservedQty) || 0);
+  return diff < 0 ? 0 : diff;
+}
+
+function getWebStockEnteredQty() {
+  const input = document.getElementById('webStockQtyInput');
+  if (!input) return 0;
+  const parsed = parseInt(input.value.trim(), 10);
+  return isNaN(parsed) || parsed < 0 ? 0 : parsed;
+}
+
+function openWebStockInOutModal(optionalKey) {
+  if (!canCurrentUserStockInOut()) {
+    showToast("Permission denied: Only Admin or Stock Manager can perform Stock IN / OUT.", "error");
+    return;
+  }
+
+  const key = String(optionalKey || (document.getElementById('editItemKey')?.value || '')).trim();
+  if (!key) {
+    showToast("Item key not found", "error");
+    return;
+  }
+  const item = allItems.find((it) => it._key === key);
+  if (!item) {
+    showToast("Item not found", "error");
+    return;
+  }
+
+  // Clean up any previous listeners/reservations
+  detachWebStockModalListeners(true);
+
+  const liveQty = parseInt(String(item.quantity ?? item.itemQuantity ?? '0').trim(), 10) || 0;
+  const itemLoc = String(item.location || '').trim();
+
+  // Build unique location suggestions from catalog
+  const locSet = new Set();
+  if (itemLoc) locSet.add(itemLoc);
+  for (const it of allItems) {
+    const l = String(it.location || '').trim();
+    if (l) locSet.add(l);
+    if (locSet.size >= 12) break;
+  }
+
+  webStockState = {
+    itemKey: key,
+    item: item,
+    isStockIn: true,
+    liveDbQty: liveQty,
+    sessionId: createWebReservationSessionId(),
+    otherReservedQty: 0,
+    otherReservedLabel: '',
+    myReservedQty: 0,
+    hasReservedInSession: false,
+    reservationCommitted: false,
+    isSubmitting: false,
+    reserveSeq: 0,
+    reserveDebounceTimer: null,
+    heartbeatTimer: null,
+    itemRef: null,
+    itemListener: null,
+    resRef: null,
+    resListener: null,
+    locationSuggestions: Array.from(locSet),
+  };
+
+  // Populate Header
+  const name = String(item.item_name || item.itemName || 'Item').trim();
+  const sku = String(item.numeric_sku || item.sku || item.item_code || '').trim();
+  const model = String(item.model || '').trim();
+  const nameEl = document.getElementById('webStockItemName');
+  const metaEl = document.getElementById('webStockItemMeta');
+  const thumbEl = document.getElementById('webStockItemThumb');
+  if (nameEl) nameEl.textContent = name;
+  if (metaEl) {
+    const parts = [];
+    if (sku) parts.push(`SKU: ${sku}`);
+    if (model) parts.push(model);
+    metaEl.textContent = parts.join(' • ') || `Key: ${key}`;
+  }
+  if (thumbEl) {
+    const photoSrc = formatPhotoSrc(item.photo_url || '');
+    thumbEl.innerHTML = photoSrc
+      ? `<img src="${escapeHtml(photoSrc)}" alt="${escapeHtml(name)}" class="w-full h-full object-cover" />`
+      : `<i data-lucide="package" class="w-5 h-5 text-slate-400"></i>`;
+  }
+
+  // Pending approval banner (read-only notice if flagged from Edit Item)
+  const pendingBanner = document.getElementById('webStockPendingApprovalBanner');
+  const pendingText = document.getElementById('webStockPendingApprovalText');
+  if (isItemApprovalPending(item)) {
+    if (pendingBanner) pendingBanner.classList.remove('hidden');
+    if (pendingText) {
+      const c = String(item.admin_approval_comment || '').trim();
+      const by = String(item.admin_approval_requested_by || '').trim();
+      pendingText.textContent = [c || 'Waiting for admin review', by ? `By ${by}` : ''].filter(Boolean).join(' • ');
+    }
+  } else {
+    if (pendingBanner) pendingBanner.classList.add('hidden');
+  }
+
+  // Populate read-only authenticated user indicator (no manual choice)
+  const authLabelEl = document.getElementById('webStockAuthUserLabel');
+  const authRoleEl = document.getElementById('webStockAuthRoleBadge');
+  if (authLabelEl) authLabelEl.textContent = getAuthenticatedUserName();
+  if (authRoleEl) authRoleEl.textContent = getRoleDisplayLabel(getAuthenticatedUserRole());
+
+  // Reset Qty, Reason, Location
+  const qtyInput = document.getElementById('webStockQtyInput');
+  const reasonInput = document.getElementById('webStockReasonInput');
+  const locInput = document.getElementById('webStockLocationInput');
+  if (qtyInput) qtyInput.value = '';
+  if (reasonInput) reasonInput.value = '';
+  if (locInput) locInput.value = itemLoc;
+
+  // Attach live RTDB listeners for item qty & other users' reservations
+  if (firebaseDb) {
+    const activePath = window.currentDbPath || 'vijaya_holding/items';
+    webStockState.itemRef = firebaseDb.ref(`${activePath}/${key}`);
+    webStockState.itemListener = (snap) => {
+      const val = snap.val();
+      if (val && typeof val === 'object') {
+        const freshQty = parseInt(String(val.quantity ?? val.itemQuantity ?? webStockState.liveDbQty).trim(), 10);
+        if (!isNaN(freshQty) && freshQty !== webStockState.liveDbQty) {
+          webStockState.liveDbQty = freshQty;
+          const editQtyEl = document.getElementById('editQuantity');
+          if (editQtyEl && document.getElementById('editItemKey')?.value === key) {
+            editQtyEl.value = String(freshQty);
+          }
+          updateWebStockPreviewUI();
+          scheduleWebStockReservationSync();
+        }
+      }
+    };
+    webStockState.itemRef.on('value', webStockState.itemListener);
+
+    webStockState.resRef = firebaseDb.ref(`vijaya_holding/stock_reservations/${key}`);
+    webStockState.resListener = (snap) => {
+      const parsed = parseWebItemReservations(snap.val(), webStockState.sessionId);
+      webStockState.otherReservedQty = parsed.otherReservedQty;
+      webStockState.otherReservedLabel = parsed.reservedByLabel;
+      updateWebStockPreviewUI();
+      if (!webStockState.isStockIn && !webStockState.isSubmitting) {
+        const entered = getWebStockEnteredQty();
+        if (entered > getWebStockAvailableForMe() && webStockState.myReservedQty > 0) {
+          scheduleWebStockReservationSync(true);
+        }
+      }
+    };
+    webStockState.resRef.on('value', webStockState.resListener);
+
+    webStockState.heartbeatTimer = setInterval(() => {
+      if (webStockState.isSubmitting || webStockState.isStockIn || webStockState.reservationCommitted) return;
+      const entered = getWebStockEnteredQty();
+      if (entered > 0 && entered <= getWebStockAvailableForMe() && webStockState.myReservedQty > 0) {
+        syncWebStockReservationNow();
+      }
+    }, WEB_STOCK_HEARTBEAT_MS);
+  }
+
+  setWebStockMode(true);
+  renderWebStockLocationChips();
+
+  // Switch in-place inside Edit Modal (no stacked modals!)
+  const editModalEl = document.getElementById('editModal');
+  if (editModalEl && editModalEl.classList.contains('hidden')) {
+    editModalEl.classList.remove('hidden');
+  }
+  switchEditModalView('stock');
+  const stockView = document.getElementById('webStockInOutView');
+  if (stockView) stockView.scrollTop = 0;
+
+  // Focus user name if empty, otherwise focus quantity input directly
+  setTimeout(() => {
+    if (userInput && !userInput.value.trim()) {
+      userInput.focus();
+    } else if (qtyInput) {
+      qtyInput.focus();
+    }
+  }, 60);
+}
+
+function detachWebStockModalListeners(releaseLock) {
+  if (webStockState.reserveDebounceTimer) {
+    clearTimeout(webStockState.reserveDebounceTimer);
+    webStockState.reserveDebounceTimer = null;
+  }
+  if (webStockState.heartbeatTimer) {
+    clearInterval(webStockState.heartbeatTimer);
+    webStockState.heartbeatTimer = null;
+  }
+  if (webStockState.itemRef && webStockState.itemListener) {
+    try { webStockState.itemRef.off('value', webStockState.itemListener); } catch (_) {}
+  }
+  if (webStockState.resRef && webStockState.resListener) {
+    try { webStockState.resRef.off('value', webStockState.resListener); } catch (_) {}
+  }
+  webStockState.itemRef = null;
+  webStockState.itemListener = null;
+  webStockState.resRef = null;
+  webStockState.resListener = null;
+
+  if (
+    releaseLock &&
+    !webStockState.reservationCommitted &&
+    webStockState.itemKey &&
+    webStockState.sessionId &&
+    (webStockState.myReservedQty > 0 || webStockState.hasReservedInSession)
+  ) {
+    releaseWebStockReservation(webStockState.itemKey, webStockState.sessionId);
+  }
+}
+
+function closeWebStockInOutModal() {
+  if (webStockState.isSubmitting) return;
+  detachWebStockModalListeners(true);
+  switchEditModalView('edit');
+}
+
+function toggleWebStockApprovalComment() {
+  const cb = document.getElementById('webStockNeedApproval');
+  const wrap = document.getElementById('webStockApprovalCommentWrap');
+  if (!cb || !wrap) return;
+  wrap.classList.toggle('hidden', !cb.checked);
+  if (cb.checked) {
+    document.getElementById('webStockApprovalComment')?.focus();
+  }
+}
+
+function setWebStockMode(isStockIn) {
+  webStockState.isStockIn = Boolean(isStockIn);
+
+  const btnIn = document.getElementById('webStockModeBtnIn');
+  const btnOut = document.getElementById('webStockModeBtnOut');
+  const qtySign = document.getElementById('webStockQtySignIcon');
+  const qtyInput = document.getElementById('webStockQtyInput');
+  const reasonInput = document.getElementById('webStockReasonInput');
+  const locInput = document.getElementById('webStockLocationInput');
+
+  if (btnIn && btnOut) {
+    if (webStockState.isStockIn) {
+      btnIn.className = "py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 bg-emerald-600 text-white shadow-xs transition-all cursor-pointer whitespace-nowrap";
+      btnOut.className = "py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 text-slate-600 hover:text-red-700 transition-all cursor-pointer whitespace-nowrap";
+    } else {
+      btnIn.className = "py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 text-slate-600 hover:text-emerald-700 transition-all cursor-pointer whitespace-nowrap";
+      btnOut.className = "py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 bg-red-600 text-white shadow-xs transition-all cursor-pointer whitespace-nowrap";
+    }
+  }
+
+  if (qtySign) {
+    qtySign.textContent = webStockState.isStockIn ? '+' : '-';
+    qtySign.className = `absolute inset-y-0 left-0 flex items-center pl-3 font-bold text-base pointer-events-none ${
+      webStockState.isStockIn ? 'text-emerald-700' : 'text-red-700'
+    }`;
+  }
+  if (qtyInput) {
+    qtyInput.className = `w-full h-full pl-7 pr-3 py-2 bg-white border-2 rounded-xl text-base font-extrabold text-slate-900 text-center focus:outline-none focus:ring-2 ${
+      webStockState.isStockIn
+        ? 'border-emerald-600 focus:ring-emerald-500/20'
+        : 'border-red-600 focus:ring-red-500/20'
+    }`;
+  }
+  if (reasonInput) {
+    reasonInput.placeholder = webStockState.isStockIn
+      ? 'e.g. Supplier delivery, Customer return'
+      : 'e.g. Job issue, Customer sale';
+  }
+  if (locInput) {
+    locInput.placeholder = webStockState.isStockIn
+      ? 'e.g. Main Store, Rack A1, Branch'
+      : 'e.g. Workshop, Galle Branch, Counter';
+  }
+
+  renderWebStockReasonPresets();
+  updateWebStockPreviewUI();
+  scheduleWebStockReservationSync(true);
+}
+
+function renderWebStockReasonPresets() {
+  const wrap = document.getElementById('webStockReasonPresets');
+  const reasonInput = document.getElementById('webStockReasonInput');
+  if (!wrap) return;
+
+  const presets = webStockState.isStockIn ? WEB_STOCK_IN_PRESETS : WEB_STOCK_OUT_PRESETS;
+  const current = reasonInput ? reasonInput.value.trim() : '';
+
+  wrap.innerHTML = presets
+    .map((p) => {
+      const selected = current === p;
+      const safeArg = escapeHtml(p).replace(/'/g, "\\'");
+      const activeCls = webStockState.isStockIn
+        ? 'bg-emerald-600 text-white border-emerald-600'
+        : 'bg-red-600 text-white border-red-600';
+      return `<button type="button" onclick="pickWebStockReason('${safeArg}')" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+        selected
+          ? activeCls
+          : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700 border-slate-200'
+      }">${escapeHtml(p)}</button>`;
+    })
+    .join('');
+}
+
+function pickWebStockReason(preset) {
+  const input = document.getElementById('webStockReasonInput');
+  if (input) input.value = preset;
+  renderWebStockReasonPresets();
+}
+
+function renderWebStockLocationChips() {
+  const wrap = document.getElementById('webStockLocationChips');
+  const input = document.getElementById('webStockLocationInput');
+  const clearBtn = document.getElementById('webStockLocationClearBtn');
+  const current = input ? input.value.trim() : '';
+
+  if (clearBtn) clearBtn.classList.toggle('hidden', !current);
+  if (!wrap) return;
+
+  const locs = webStockState.locationSuggestions || [];
+  if (locs.length === 0) {
+    wrap.classList.add('hidden');
+    wrap.innerHTML = '';
+    return;
+  }
+
+  wrap.classList.remove('hidden');
+  wrap.innerHTML = locs
+    .slice(0, 10)
+    .map((loc) => {
+      const selected = current === loc;
+      const safeArg = escapeHtml(loc).replace(/'/g, "\\'");
+      return `<button type="button" onclick="pickWebStockLocation('${safeArg}')" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+        selected
+          ? 'bg-indigo-600 text-white border-indigo-600'
+          : 'bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border-slate-200'
+      }"><i data-lucide="map-pin" class="w-3 h-3"></i><span>${escapeHtml(loc)}</span></button>`;
+    })
+    .join('');
+  lucide.createIcons();
+}
+
+function pickWebStockLocation(loc) {
+  const input = document.getElementById('webStockLocationInput');
+  if (input) input.value = loc;
+  renderWebStockLocationChips();
+}
+
+function clearWebStockLocation() {
+  const input = document.getElementById('webStockLocationInput');
+  if (input) input.value = '';
+  renderWebStockLocationChips();
+}
+
+function handleWebStockQtyInput(el) {
+  // Keep digits only
+  const cleaned = String(el.value || '').replace(/[^0-9]/g, '');
+  if (el.value !== cleaned) el.value = cleaned;
+  updateWebStockPreviewUI();
+  scheduleWebStockReservationSync(false);
+}
+
+function updateWebStockPreviewUI() {
+  const enteredQty = getWebStockEnteredQty();
+  const availForMe = getWebStockAvailableForMe();
+  const baseQty = webStockState.isStockIn ? webStockState.liveDbQty : availForMe;
+  const previewQty = webStockState.isStockIn
+    ? (webStockState.liveDbQty + enteredQty)
+    : (availForMe - enteredQty);
+  const isNegative = !webStockState.isStockIn && previewQty < 0;
+
+  const previewBox = document.getElementById('webStockPreviewBox');
+  const baseLabel = document.getElementById('webStockBaseLabel');
+  const currentVal = document.getElementById('webStockCurrentVal');
+  const previewVal = document.getElementById('webStockPreviewVal');
+  const negWarn = document.getElementById('webStockNegativeWarning');
+  const otherBox = document.getElementById('webStockOtherReservedBox');
+  const otherText = document.getElementById('webStockOtherReservedText');
+  const myBox = document.getElementById('webStockMyReservedBox');
+  const myText = document.getElementById('webStockMyReservedText');
+  const submitBtn = document.getElementById('webStockSubmitBtn');
+  const submitText = document.getElementById('webStockSubmitBtnText');
+
+  if (previewBox) {
+    previewBox.className = `rounded-xl px-4 py-3 transition-colors border ${
+      isNegative
+        ? 'bg-red-50 border-red-300'
+        : 'bg-slate-100 border-slate-200'
+    }`;
+  }
+  if (baseLabel) {
+    baseLabel.textContent = (!webStockState.isStockIn && webStockState.otherReservedQty > 0)
+      ? 'Available Stock'
+      : 'Current Stock';
+  }
+  if (currentVal) currentVal.textContent = String(baseQty);
+  if (previewVal) {
+    previewVal.textContent = String(previewQty);
+    previewVal.className = `text-xl font-extrabold leading-tight ${
+      isNegative
+        ? 'text-red-600'
+        : (webStockState.isStockIn ? 'text-emerald-700' : 'text-red-700')
+    }`;
+  }
+
+  if (otherBox && otherText) {
+    if (webStockState.otherReservedQty > 0) {
+      otherBox.classList.remove('hidden');
+      otherText.textContent = `DB Stock: ${webStockState.liveDbQty} • ${webStockState.otherReservedQty} reserved by ${webStockState.otherReservedLabel || 'another user'}`;
+    } else {
+      otherBox.classList.add('hidden');
+    }
+  }
+
+  if (myBox && myText) {
+    if (!webStockState.isStockIn && webStockState.myReservedQty > 0) {
+      myBox.classList.remove('hidden');
+      myText.textContent = `Reserved for you: ${webStockState.myReservedQty} (confirm to deduct from DB)`;
+    } else {
+      myBox.classList.add('hidden');
+    }
+  }
+
+  if (negWarn) {
+    if (isNegative) {
+      negWarn.classList.remove('hidden');
+      negWarn.textContent = webStockState.otherReservedQty > 0
+        ? `Available stock is only ${availForMe} (${webStockState.otherReservedQty} reserved by ${webStockState.otherReservedLabel}) — cannot take out ${enteredQty}!`
+        : `Available stock is only ${availForMe} — cannot take out ${enteredQty}!`;
+    } else {
+      negWarn.classList.add('hidden');
+      negWarn.textContent = '';
+    }
+  }
+
+  if (submitBtn && submitText) {
+    submitBtn.disabled = enteredQty <= 0 || isNegative || webStockState.isSubmitting;
+    submitBtn.className = `w-full py-3 rounded-xl text-sm font-extrabold text-white disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2 ${
+      webStockState.isStockIn
+        ? 'bg-emerald-600 hover:bg-emerald-700'
+        : 'bg-red-600 hover:bg-red-700'
+    }`;
+    submitText.textContent = webStockState.isSubmitting
+      ? 'Updating Stock...'
+      : (webStockState.isStockIn ? `Stock IN (+${enteredQty})` : `Stock OUT (-${enteredQty})`);
+  }
+}
+
+function scheduleWebStockReservationSync(immediate = false) {
+  if (webStockState.reserveDebounceTimer) {
+    clearTimeout(webStockState.reserveDebounceTimer);
+    webStockState.reserveDebounceTimer = null;
+  }
+  if (webStockState.isSubmitting || webStockState.reservationCommitted || !webStockState.itemKey) return;
+
+  const entered = getWebStockEnteredQty();
+  const avail = getWebStockAvailableForMe();
+  const shouldHold = !webStockState.isStockIn && entered > 0 && entered <= avail;
+
+  if (!shouldHold) {
+    if (webStockState.myReservedQty > 0 || webStockState.hasReservedInSession) {
+      webStockState.reserveSeq++;
+      webStockState.myReservedQty = 0;
+      webStockState.hasReservedInSession = false;
+      updateWebStockPreviewUI();
+      releaseWebStockReservation(webStockState.itemKey, webStockState.sessionId);
+    }
+    return;
+  }
+
+  if (immediate) {
+    syncWebStockReservationNow();
+  } else {
+    webStockState.reserveDebounceTimer = setTimeout(() => {
+      syncWebStockReservationNow();
+    }, 160);
+  }
+}
+
+async function syncWebStockReservationNow() {
+  if (!firebaseDb || !webStockState.itemKey || !webStockState.sessionId) return { success: true };
+  if (webStockState.isSubmitting || webStockState.reservationCommitted) return { success: true };
+
+  const entered = getWebStockEnteredQty();
+  if (webStockState.isStockIn || entered <= 0) {
+    if (webStockState.myReservedQty > 0 || webStockState.hasReservedInSession) {
+      webStockState.myReservedQty = 0;
+      webStockState.hasReservedInSession = false;
+      updateWebStockPreviewUI();
+      await releaseWebStockReservation(webStockState.itemKey, webStockState.sessionId);
+    }
+    return { success: true };
+  }
+
+  const seq = ++webStockState.reserveSeq;
+  const userName = getAuthenticatedUserName();
+  const userId = getAuthenticatedUserId() || 'web';
+  const itemResRef = firebaseDb.ref(`vijaya_holding/stock_reservations/${webStockState.itemKey}`);
+  const sessionRef = itemResRef.child(webStockState.sessionId);
+  let insufficient = false;
+  let availForMe = webStockState.liveDbQty;
+  let otherLabel = '';
+  let otherQty = 0;
+
+  try {
+    const tx = await itemResRef.transaction((currentData) => {
+      insufficient = false;
+      const now = Date.now();
+      const cleaned = {};
+      if (currentData && typeof currentData === 'object') {
+        Object.entries(currentData).forEach(([sid, val]) => {
+          if (!val || typeof val !== 'object') return;
+          const q = parseInt(val.qty, 10) || 0;
+          const exp = Number(val.expires_at || 0);
+          if (q > 0 && (exp === 0 || exp > now)) {
+            cleaned[sid] = { ...val };
+          }
+        });
+      }
+      const parsed = parseWebItemReservations(cleaned, webStockState.sessionId);
+      otherQty = parsed.otherReservedQty;
+      otherLabel = parsed.reservedByLabel;
+      availForMe = Math.max(0, webStockState.liveDbQty - otherQty);
+
+      if (entered > availForMe) {
+        insufficient = true;
+        delete cleaned[webStockState.sessionId];
+        return Object.keys(cleaned).length > 0 ? cleaned : null;
+      }
+
+      cleaned[webStockState.sessionId] = {
+        qty: entered,
+        user: userName,
+        user_id: userId,
+        session_id: webStockState.sessionId,
+        updated_at: now,
+        expires_at: now + WEB_STOCK_RESERVATION_TTL_MS,
+      };
+      return cleaned;
+    });
+
+    if (seq !== webStockState.reserveSeq) return { success: !insufficient };
+
+    if (insufficient) {
+      webStockState.myReservedQty = 0;
+      webStockState.otherReservedQty = otherQty;
+      webStockState.otherReservedLabel = otherLabel;
+      try { await sessionRef.onDisconnect().cancel(); } catch (_) {}
+      updateWebStockPreviewUI();
+      return {
+        success: false,
+        errorMessage: otherQty > 0
+          ? `Only ${availForMe} available (${otherQty} reserved by ${otherLabel})`
+          : `Only ${availForMe} available in stock`,
+      };
+    }
+
+    if (tx.committed) {
+      webStockState.myReservedQty = entered;
+      webStockState.hasReservedInSession = true;
+      try { await sessionRef.onDisconnect().remove(); } catch (_) {}
+      updateWebStockPreviewUI();
+      return { success: true };
+    }
+  } catch (err) {
+    console.warn("Web stock reservation notice:", err);
+  }
+  return { success: true };
+}
+
+async function releaseWebStockReservation(itemKey, sessionId) {
+  if (!itemKey || !sessionId) return;
+  try {
+    if (firebaseDb) {
+      const ref = firebaseDb.ref(`vijaya_holding/stock_reservations/${itemKey}/${sessionId}`);
+      try { await ref.onDisconnect().cancel(); } catch (_) {}
+      await ref.remove();
+      return;
+    }
+  } catch (_) {}
+  try {
+    await rtdbFetch(`/vijaya_holding/stock_reservations/${itemKey}/${sessionId}.json`, {
+      method: 'DELETE',
+    });
+  } catch (_) {}
+}
+
+async function openWebStockConfirmModal() {
+  if (webStockState.isSubmitting) return;
+  if (!canCurrentUserStockInOut()) {
+    showToast("Permission denied: Only Admin or Stock Manager can perform Stock IN / OUT.", "error");
+    return;
+  }
+
+  const userName = getAuthenticatedUserName();
+  const enteredQty = getWebStockEnteredQty();
+  const availForMe = getWebStockAvailableForMe();
+  if (enteredQty <= 0 || (!webStockState.isStockIn && enteredQty > availForMe)) return;
+
+  // Ensure Stock OUT reservation is firmly held before confirming
+  if (!webStockState.isStockIn && webStockState.myReservedQty !== enteredQty) {
+    const resCheck = await syncWebStockReservationNow();
+    if (resCheck && !resCheck.success) {
+      showToast(resCheck.errorMessage || "Insufficient available stock", "error");
+      return;
+    }
+  }
+
+  const isStockIn = webStockState.isStockIn;
+  const reasonRaw = (document.getElementById('webStockReasonInput')?.value || '').trim();
+  const finalReason = reasonRaw || (isStockIn ? 'Stock Received (IN)' : 'Stock Issued (OUT)');
+  const finalLocation = (document.getElementById('webStockLocationInput')?.value || '').trim();
+  const dbAfter = isStockIn ? (webStockState.liveDbQty + enteredQty) : (webStockState.liveDbQty - enteredQty);
+
+  const iconBox = document.getElementById('webStockConfirmIconBox');
+  const titleEl = document.getElementById('webStockConfirmTitle');
+  const itemNameEl = document.getElementById('webStockConfirmItemName');
+  const sumBox = document.getElementById('webStockConfirmSummaryBox');
+  const actionEl = document.getElementById('webStockConfirmActionText');
+  const changeEl = document.getElementById('webStockConfirmChangeText');
+  const userEl = document.getElementById('webStockConfirmUserText');
+  const reasonEl = document.getElementById('webStockConfirmReasonText');
+  const locRow = document.getElementById('webStockConfirmLocationRow');
+  const locEl = document.getElementById('webStockConfirmLocationText');
+  const confirmBtn = document.getElementById('webStockConfirmBtn');
+
+  if (iconBox) {
+    iconBox.className = `w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+      isStockIn ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
+    }`;
+    iconBox.innerHTML = `<i data-lucide="${isStockIn ? 'arrow-down' : 'arrow-up'}" class="w-4 h-4"></i>`;
+  }
+  if (titleEl) titleEl.textContent = isStockIn ? 'Confirm Stock IN' : 'Confirm Stock OUT';
+  if (itemNameEl) itemNameEl.textContent = String(webStockState.item?.item_name || 'Item');
+  if (sumBox) {
+    sumBox.className = `rounded-xl p-3 border space-y-2 ${
+      isStockIn ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'
+    }`;
+  }
+  if (actionEl) {
+    actionEl.textContent = isStockIn ? `STOCK IN (+${enteredQty})` : `STOCK OUT (-${enteredQty})`;
+    actionEl.className = `font-extrabold ${isStockIn ? 'text-emerald-700' : 'text-red-700'}`;
+  }
+  if (changeEl) changeEl.textContent = `${webStockState.liveDbQty}  ➔  ${dbAfter}`;
+  if (userEl) userEl.textContent = userName;
+  if (reasonEl) reasonEl.textContent = finalReason;
+  if (locRow && locEl) {
+    if (finalLocation) {
+      locRow.classList.remove('hidden');
+      locEl.textContent = finalLocation;
+    } else {
+      locRow.classList.add('hidden');
+    }
+  }
+  if (confirmBtn) {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = 'Confirm';
+    confirmBtn.className = `px-5 py-2 rounded-xl text-xs font-extrabold text-white shadow-xs transition-colors cursor-pointer ${
+      isStockIn ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
+    }`;
+  }
+
+  switchEditModalView('confirm');
+  const confirmView = document.getElementById('webStockConfirmView');
+  if (confirmView) confirmView.scrollTop = 0;
+}
+
+function closeWebStockConfirmModal() {
+  if (webStockState.isSubmitting) return;
+  switchEditModalView('stock');
+}
+
+async function executeWebStockMovement() {
+  if (webStockState.isSubmitting || !webStockState.itemKey) return;
+  if (!canCurrentUserStockInOut()) {
+    showToast("Permission denied: Only Admin or Stock Manager can perform Stock IN / OUT.", "error");
+    return;
+  }
+
+  const userName = getAuthenticatedUserName();
+  const userId = getAuthenticatedUserId();
+  const enteredQty = getWebStockEnteredQty();
+  if (!userName || enteredQty <= 0) return;
+
+  const isStockIn = webStockState.isStockIn;
+  const key = webStockState.itemKey;
+  const item = webStockState.item || {};
+  const itemName = String(item.item_name || item.itemName || 'Item').trim();
+  const sku = String(item.numeric_sku || item.sku || item.item_code || '').trim();
+  const category = String(item.category || '').trim();
+  const model = String(item.model || '').trim();
+  const reasonRaw = (document.getElementById('webStockReasonInput')?.value || '').trim();
+  const finalReason = reasonRaw || (isStockIn ? 'Stock Received (IN)' : 'Stock Issued (OUT)');
+  const finalLocation = (document.getElementById('webStockLocationInput')?.value || '').trim();
+
+  webStockState.isSubmitting = true;
+  const confirmBtn = document.getElementById('webStockConfirmBtn');
+  const cancelBtn = document.getElementById('webStockConfirmCancelBtn');
+  const backBtn = document.getElementById('webStockConfirmBackBtn');
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Updating...';
+  }
+  if (cancelBtn) cancelBtn.disabled = true;
+  if (backBtn) backBtn.disabled = true;
+  updateWebStockPreviewUI();
+
+  const activePath = window.currentDbPath || 'vijaya_holding/items';
+  let prevQty = webStockState.liveDbQty;
+  let newQty = prevQty;
+  let abortMsg = '';
+  let committed = false;
+
+  // Read other users' active reservations before deducting Stock OUT
+  let otherReserved = { otherReservedQty: 0, reservedByLabel: '' };
+  if (!isStockIn && firebaseDb) {
+    try {
+      const rSnap = await firebaseDb.ref(`vijaya_holding/stock_reservations/${key}`).once('value');
+      otherReserved = parseWebItemReservations(rSnap.val(), webStockState.sessionId);
+    } catch (_) {}
+  }
+
+  try {
+    if (firebaseDb) {
+      const itemRef = firebaseDb.ref(`${activePath}/${key}`);
+      const txResult = await itemRef.transaction((currentData) => {
+        abortMsg = '';
+        if (currentData === null) return currentData;
+        if (typeof currentData !== 'object') {
+          abortMsg = 'Unexpected item data format';
+          return;
+        }
+        const curQty = parseInt(String(currentData.quantity ?? currentData.itemQuantity ?? '0').trim(), 10) || 0;
+        if (!isStockIn) {
+          const avail = Math.max(0, curQty - otherReserved.otherReservedQty);
+          if (enteredQty > avail) {
+            prevQty = curQty;
+            abortMsg = otherReserved.otherReservedQty > 0
+              ? `Insufficient stock (available: ${avail}, ${otherReserved.otherReservedQty} reserved by ${otherReserved.reservedByLabel})`
+              : `Insufficient stock (available: ${curQty}, requested: ${enteredQty})`;
+            return;
+          }
+        }
+        const nextQ = isStockIn ? (curQty + enteredQty) : (curQty - enteredQty);
+        prevQty = curQty;
+        newQty = nextQ;
+        const nowMs = Date.now();
+        return {
+          ...currentData,
+          quantity: String(nextQ),
+          itemQuantity: nextQ,
+          updated_at: nowMs,
+          updated_by: userName,
+          updated_by_uid: userId,
+        };
+      });
+      committed = Boolean(txResult && txResult.committed);
+    } else {
+      // REST fallback
+      const getRes = await rtdbFetch(`/${activePath}/${key}.json`);
+      const curData = getRes.ok ? await getRes.json() : null;
+      if (!curData || typeof curData !== 'object') {
+        abortMsg = 'Item not found in database';
+      } else {
+        const curQty = parseInt(String(curData.quantity ?? curData.itemQuantity ?? '0').trim(), 10) || 0;
+        if (!isStockIn && enteredQty > curQty) {
+          abortMsg = `Insufficient stock (available: ${curQty}, requested: ${enteredQty})`;
+        } else {
+          prevQty = curQty;
+          newQty = isStockIn ? (curQty + enteredQty) : (curQty - enteredQty);
+          const nowMs = Date.now();
+          const patchBody = {
+            quantity: String(newQty),
+            itemQuantity: newQty,
+            updated_at: nowMs,
+            updated_by: userName,
+            updated_by_uid: userId,
+          };
+          const patchRes = await rtdbFetch(`/${activePath}/${key}.json`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patchBody),
+          });
+          committed = patchRes.ok;
+          if (!committed) abortMsg = `Failed to update stock (HTTP ${patchRes.status})`;
+        }
+      }
+    }
+  } catch (err) {
+    abortMsg = `Stock update failed: ${err.message || err}`;
+  }
+
+  if (!committed) {
+    webStockState.isSubmitting = false;
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = 'Confirm Update';
+    }
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (backBtn) backBtn.disabled = false;
+    updateWebStockPreviewUI();
+    showToast(abortMsg || "Could not update stock. Please try again.", "error");
+    return;
+  }
+
+  // Release our reservation immediately after DB commit
+  webStockState.reservationCommitted = true;
+  webStockState.myReservedQty = 0;
+  if (!isStockIn && webStockState.sessionId) {
+    await releaseWebStockReservation(key, webStockState.sessionId);
+  }
+
+  // Log movement to both stock_logs and activity_logs with authenticated user
+  await logWebStockChange({
+    itemKey: key,
+    itemName: itemName,
+    sku: sku,
+    previousQty: prevQty,
+    newQty: newQty,
+    category: category,
+    model: model,
+    location: finalLocation,
+    reason: finalReason,
+    user: userName,
+    userId: userId,
+  });
+
+  // Update local catalog state, Edit modal read-only qty field, and Daily Log
+  const idx = allItems.findIndex((it) => it._key === key);
+  if (idx !== -1) {
+    allItems[idx] = {
+      ...allItems[idx],
+      quantity: String(newQty),
+      itemQuantity: newQty,
+      updated_at: Date.now(),
+      updated_by: userName,
+      updated_by_uid: userId,
+    };
+    safeCacheItems(allItems);
+  }
+
+  const editQtyEl = document.getElementById('editQuantity');
+  if (editQtyEl && document.getElementById('editItemKey')?.value === key) {
+    editQtyEl.value = String(newQty);
+  }
+  applyFilters(false);
+  computeActivityData();
+  if (currentMainTab === 'activity') renderActivityView();
+
+  webStockState.isSubmitting = false;
+  if (cancelBtn) cancelBtn.disabled = false;
+  if (backBtn) backBtn.disabled = false;
+  detachWebStockModalListeners(false);
+  switchEditModalView('edit');
+
+  showToast(
+    isStockIn
+      ? `${itemName}: ${prevQty} ➔ ${newQty} (+${enteredQty} IN by ${userName})`
+      : `${itemName}: ${prevQty} ➔ ${newQty} (-${enteredQty} OUT by ${userName})`,
+    "success"
+  );
 }
 
 // Handle responsive pagination on device rotation / resize
