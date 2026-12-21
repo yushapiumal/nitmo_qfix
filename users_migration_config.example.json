@@ -2,8 +2,8 @@
   "users": [
     {
       "username": "Admin",
-      "email": "admin@wijayaholding.com",
-      "password": "CHANGE_ME_123",
+      "email": "wijayaadmin@gmail.com",
+      "password": "CHANGE_ME_OR_ADMIN_PASSWORD",
       "role": "admin",
       "active": true
     },

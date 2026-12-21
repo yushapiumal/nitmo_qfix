@@ -4,64 +4,68 @@
     ".write": false,
     "vijaya_holding": {
       "users": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
-        ".indexOn": ["email", "username", "role", "active"],
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || (root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false) || !root.child('vijaya_holding/users').exists())",
+        ".indexOn": ["email", "username", "role", "active", "status"],
         "$uid": {
-          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && ((root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false) || (!root.child('vijaya_holding/users').exists() && $uid == auth.uid))",
-          ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'username', 'email', 'role']) && (newData.child('role').val() == 'admin' || newData.child('role').val() == 'stock_manager' || newData.child('role').val() == 'staff'))"
+          ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && ($uid == auth.uid || auth.token.email == 'wijayaadmin@gmail.com' || (root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false))",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || (root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false) || (!root.child('vijaya_holding/users').exists() && $uid == auth.uid) || ($uid == auth.uid && !data.exists() && newData.child('uid').val() == auth.uid && newData.child('status').val() == 'pending' && newData.child('active').val() == false && newData.child('role').val() == 'staff'))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'username', 'email', 'role']) && (newData.child('role').val() == 'admin' || newData.child('role').val() == 'stock_manager' || newData.child('role').val() == 'staff'))",
+          "approval_notified": {
+            ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && $uid == auth.uid && newData.val() == true"
+          }
         }
       },
       "items": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false))",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true))",
         ".indexOn": ["timestamp", "created_at", "item_name", "sku", "numeric_sku"],
         "$itemId": {
-          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false && (newData.exists() || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'stock_manager')))",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true && (newData.exists() || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'stock_manager')))",
           ".validate": "!newData.exists() || newData.hasChildren()"
         }
       },
       "category_codes": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false))"
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)"
       },
       "stock_logs": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false))",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
         ".indexOn": ["item_key", "type", "created_at", "user_id"],
         "$logId": {
-          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && !data.exists() && (!root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false))",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && !data.exists() && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
           ".validate": "newData.hasChildren(['item_key', 'type', 'timestamp'])"
         }
       },
       "activity_logs": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false))",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
         ".indexOn": ["timestamp", "created_at", "action", "user_id"],
         "$logId": {
-          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && !data.exists() && (!root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).exists() && root.child('vijaya_holding/users').child(auth.uid).child('active').val() != false))",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && !data.exists() && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
           ".validate": "newData.hasChildren(['action', 'timestamp'])"
         }
       },
       "suggestions": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
         ".validate": "newData.hasChildren()"
       },
       "last_approval_change": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
         ".validate": "newData.hasChildren(['item_key', 'ts'])"
       },
       "locations": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
         "$locId": {
-          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
           ".validate": "!newData.exists() || newData.hasChildren()"
         }
       },
       "stock_reservations": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
         "$itemId": {
-          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'stock_manager')",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true && (root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'stock_manager')))",
           "$sessionId": {
-            ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'stock_manager')",
+            ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || (root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true && (root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'admin' || root.child('vijaya_holding/users').child(auth.uid).child('role').val() == 'stock_manager')))",
             ".validate": "!newData.exists() || newData.hasChildren(['qty', 'user', 'updated_at', 'expires_at'])"
           }
         }
@@ -69,18 +73,18 @@
     },
     "wijaya_holding": {
       "items": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
         ".indexOn": ["timestamp", "created_at", "item_name", "sku", "numeric_sku"],
         "$itemId": {
-          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
           ".validate": "!newData.exists() || newData.hasChildren()"
         }
       }
     },
     "item_photos": {
       "$photoId": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (auth.token.email == 'wijayaadmin@gmail.com' || !root.child('vijaya_holding/users').exists() || root.child('vijaya_holding/users').child(auth.uid).child('active').val() == true)",
         ".validate": "!newData.exists() || (newData.hasChildren(['image_base64']) && newData.child('image_base64').isString() && newData.child('image_base64').val().length <= 1500000)"
       }
     }

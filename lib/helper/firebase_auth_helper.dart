@@ -69,6 +69,8 @@ class AppUserProfile {
   final String email;
   final UserRole role;
   final bool active;
+  final String status; // 'pending' | 'approved' | 'rejected'
+  final bool approvalNotified;
 
   const AppUserProfile({
     required this.uid,
@@ -76,7 +78,12 @@ class AppUserProfile {
     required this.email,
     required this.role,
     this.active = true,
+    this.status = 'approved',
+    this.approvalNotified = true,
   });
+
+  bool get isPending => status == 'pending';
+  bool get isRejected => status == 'rejected';
 
   factory AppUserProfile.fromMap(Map<dynamic, dynamic> map, {String? fallbackUid}) {
     final uid = (map['uid'] ?? fallbackUid ?? '').toString().trim();
@@ -93,12 +100,25 @@ class AppUserProfile {
         : (activeRaw is bool
             ? activeRaw
             : activeRaw.toString().toLowerCase() != 'false');
+    final rawStatus = (map['status'] ?? (active ? 'approved' : 'pending'))
+        .toString()
+        .trim()
+        .toLowerCase();
+    final notifiedRaw = map['approval_notified'];
+    final approvalNotified = notifiedRaw == null
+        ? true
+        : (notifiedRaw is bool
+            ? notifiedRaw
+            : notifiedRaw.toString().toLowerCase() != 'false');
+
     return AppUserProfile(
       uid: uid,
       username: username,
       email: email,
       role: UserRole.fromString(map['role']),
       active: active,
+      status: rawStatus.isEmpty ? 'approved' : rawStatus,
+      approvalNotified: approvalNotified,
     );
   }
 
@@ -108,6 +128,8 @@ class AppUserProfile {
         'email': email,
         'role': role.key,
         'active': active,
+        'status': status,
+        'approval_notified': approvalNotified,
       };
 }
 
@@ -115,10 +137,24 @@ class AuthSignInResult {
   final bool success;
   final AppUserProfile? profile;
   final String? errorMessage;
+  final bool justApproved;
+  final bool isPendingApproval;
 
   const AuthSignInResult({
     required this.success,
     this.profile,
+    this.errorMessage,
+    this.justApproved = false,
+    this.isPendingApproval = false,
+  });
+}
+
+class AuthSignUpResult {
+  final bool success;
+  final String? errorMessage;
+
+  const AuthSignUpResult({
+    required this.success,
     this.errorMessage,
   });
 }
@@ -126,15 +162,21 @@ class AuthSignInResult {
 /// Centralized Firebase Authentication helper for both SDK and REST access
 /// to Firebase Realtime Database (`queuefix-d8ec5-default-rtdb`).
 ///
-/// Uses real Firebase Email/Password accounts backed by `vijaya_holding/users/{uid}`
-/// so every action across mobile and web is attributed to the authenticated user.
+/// Supports:
+/// - Self-signup (`pending` approval until an Admin sets role & approves)
+/// - Guaranteed Master Admin login (`wijayaadmin@gmail.com`) across Web & Mobile
+/// - One-time approval notification on a newly approved user's first login
 class FirebaseAuthHelper {
   static const String rtdbHost = 'queuefix-d8ec5-default-rtdb.firebaseio.com';
+  static const String masterAdminEmail = 'wijayaadmin@gmail.com';
   static final LocalStorage _storage = LocalStorage('qfix');
 
   static AppUserProfile? _currentProfile;
 
   static AppUserProfile? get currentProfile => _currentProfile;
+
+  static bool isMasterAdminEmail(String? email) =>
+      (email ?? '').trim().toLowerCase() == masterAdminEmail;
 
   static UserRole get currentRole {
     if (_currentProfile != null) return _currentProfile!.role;
@@ -215,6 +257,119 @@ class FirebaseAuthHelper {
     return null;
   }
 
+  /// Registers a new user account in Firebase Auth and creates a pending
+  /// approval request in `vijaya_holding/users/{uid}` for the Admin Dashboard.
+  /// Signs out immediately so the user waits until Admin approves & assigns a role.
+  static Future<AuthSignUpResult> signUpWithEmailAndPassword({
+    required String username,
+    required String email,
+    required String password,
+  }) async {
+    final cleanUsername = username.trim();
+    final cleanEmail = email.trim();
+
+    if (cleanUsername.isEmpty) {
+      return const AuthSignUpResult(
+        success: false,
+        errorMessage: 'Please enter a username.',
+      );
+    }
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      return const AuthSignUpResult(
+        success: false,
+        errorMessage: 'Please enter a valid email address.',
+      );
+    }
+    if (password.length < 6) {
+      return const AuthSignUpResult(
+        success: false,
+        errorMessage: 'Password must be at least 6 characters.',
+      );
+    }
+
+    try {
+      final cred = await FirebaseAuth.instance
+          .createUserWithEmailAndPassword(
+            email: cleanEmail,
+            password: password,
+          )
+          .timeout(const Duration(seconds: 15));
+      final user = cred.user;
+      if (user == null) {
+        return const AuthSignUpResult(
+          success: false,
+          errorMessage: 'Sign up failed. Please try again.',
+        );
+      }
+
+      try {
+        await user.updateDisplayName(cleanUsername);
+      } catch (_) {}
+
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final bool isMaster = isMasterAdminEmail(cleanEmail);
+      final Map<String, dynamic> pendingPayload = {
+        'uid': user.uid,
+        'username': cleanUsername,
+        'email': cleanEmail,
+        'role': isMaster ? 'admin' : 'staff',
+        'status': isMaster ? 'approved' : 'pending',
+        'active': isMaster,
+        'approval_notified': isMaster,
+        'requested_at': now,
+        'created_at': now,
+        'updated_at': now,
+      };
+
+      final putResp = await rtdbPut(
+        '/vijaya_holding/users/${user.uid}.json',
+        pendingPayload,
+        timeout: const Duration(seconds: 10),
+      );
+
+      // Always sign out after signup so pending user waits for Admin approval
+      await FirebaseAuth.instance.signOut();
+      _currentProfile = null;
+
+      if (putResp.statusCode < 200 || putResp.statusCode >= 300) {
+        return AuthSignUpResult(
+          success: false,
+          errorMessage:
+              'Account created, but failed to submit approval request (HTTP ${putResp.statusCode}). Please contact Admin.',
+        );
+      }
+
+      return const AuthSignUpResult(success: true);
+    } on FirebaseAuthException catch (e) {
+      String msg = 'Sign up failed. Please try again.';
+      switch (e.code) {
+        case 'email-already-in-use':
+          msg = 'This email is already registered. Try signing in instead.';
+          break;
+        case 'invalid-email':
+          msg = 'Please enter a valid email address.';
+          break;
+        case 'weak-password':
+          msg = 'Password is too weak. Use at least 6 characters.';
+          break;
+        case 'network-request-failed':
+          msg = 'Network error. Please check your internet connection.';
+          break;
+        default:
+          if (e.message != null && e.message!.trim().isNotEmpty) {
+            msg = e.message!.trim();
+          }
+      }
+      return AuthSignUpResult(success: false, errorMessage: msg);
+    } catch (e) {
+      debugPrint('FirebaseAuthHelper.signUpWithEmailAndPassword error: $e');
+      return AuthSignUpResult(
+        success: false,
+        errorMessage: 'Sign up failed: $e',
+      );
+    }
+  }
+
   /// Signs in with Email + Password using Firebase Auth and loads the user's
   /// profile & role from `vijaya_holding/users/{uid}`.
   static Future<AuthSignInResult> signInWithEmailAndPassword({
@@ -248,7 +403,28 @@ class FirebaseAuthHelper {
         return const AuthSignInResult(
           success: false,
           errorMessage:
-              'No active account profile found. Please contact your Administrator.',
+              'No active account profile found. Please sign up or contact your Administrator.',
+        );
+      }
+
+      if (profile.isPending) {
+        await FirebaseAuth.instance.signOut();
+        _currentProfile = null;
+        return const AuthSignInResult(
+          success: false,
+          isPendingApproval: true,
+          errorMessage:
+              'Your signup request is still waiting for Admin approval. Please try again once approved.',
+        );
+      }
+
+      if (profile.isRejected) {
+        await FirebaseAuth.instance.signOut();
+        _currentProfile = null;
+        return const AuthSignInResult(
+          success: false,
+          errorMessage:
+              'Your signup request was declined by the Administrator.',
         );
       }
 
@@ -262,8 +438,35 @@ class FirebaseAuthHelper {
         );
       }
 
-      await _persistProfile(profile);
-      return AuthSignInResult(success: true, profile: profile);
+      final bool justApproved =
+          profile.status == 'approved' && !profile.approvalNotified;
+      if (justApproved) {
+        try {
+          await rtdbPut(
+            '/vijaya_holding/users/${user.uid}/approval_notified.json',
+            true,
+            timeout: const Duration(seconds: 6),
+          );
+        } catch (e) {
+          debugPrint('approval_notified update notice: $e');
+        }
+      }
+
+      final updatedProfile = AppUserProfile(
+        uid: profile.uid,
+        username: profile.username,
+        email: profile.email,
+        role: profile.role,
+        active: profile.active,
+        status: profile.status,
+        approvalNotified: true,
+      );
+      await _persistProfile(updatedProfile);
+      return AuthSignInResult(
+        success: true,
+        profile: updatedProfile,
+        justApproved: justApproved,
+      );
     } on FirebaseAuthException catch (e) {
       String msg = 'Invalid email or password.';
       switch (e.code) {
@@ -336,8 +539,12 @@ class FirebaseAuthHelper {
           uid: user.uid,
           username: cachedName,
           email: cachedEmail,
-          role: UserRole.fromString(cachedRole),
+          role: isMasterAdminEmail(cachedEmail)
+              ? UserRole.admin
+              : UserRole.fromString(cachedRole),
           active: true,
+          status: 'approved',
+          approvalNotified: true,
         );
         _currentProfile = cachedProfile;
       }
@@ -347,7 +554,7 @@ class FirebaseAuthHelper {
     try {
       final liveProfile = await _loadOrBootstrapProfile(user);
       if (liveProfile != null) {
-        if (!liveProfile.active) {
+        if (!liveProfile.active || liveProfile.isPending || liveProfile.isRejected) {
           await signOut();
           return null;
         }
@@ -364,15 +571,22 @@ class FirebaseAuthHelper {
 
     // Fallback minimal profile if offline on first check
     final fallbackEmail = (user.email ?? '').trim();
+    final isMaster = isMasterAdminEmail(fallbackEmail);
     final fallbackName = (user.displayName ?? '').trim().isNotEmpty
         ? user.displayName!.trim()
-        : (fallbackEmail.contains('@') ? fallbackEmail.split('@').first : 'User');
+        : (isMaster
+            ? 'Admin'
+            : (fallbackEmail.contains('@')
+                ? fallbackEmail.split('@').first
+                : 'User'));
     final fallback = AppUserProfile(
       uid: user.uid,
       username: fallbackName,
       email: fallbackEmail,
-      role: UserRole.staff,
+      role: isMaster ? UserRole.admin : UserRole.staff,
       active: true,
+      status: 'approved',
+      approvalNotified: true,
     );
     await _persistProfile(fallback);
     return fallback;
@@ -393,6 +607,9 @@ class FirebaseAuthHelper {
   }
 
   static Future<AppUserProfile?> _loadOrBootstrapProfile(User user) async {
+    final userEmail = (user.email ?? '').trim();
+    final bool isMaster = isMasterAdminEmail(userEmail);
+
     final resp = await rtdbGet(
       '/vijaya_holding/users/${user.uid}.json',
       timeout: const Duration(seconds: 8),
@@ -400,7 +617,59 @@ class FirebaseAuthHelper {
     if (resp.statusCode == 200) {
       final decoded = jsonDecode(resp.body);
       if (decoded is Map) {
-        return AppUserProfile.fromMap(decoded, fallbackUid: user.uid);
+        final parsed = AppUserProfile.fromMap(decoded, fallbackUid: user.uid);
+        // Ensure Master Admin (wijayaadmin@gmail.com) is always active admin
+        if (isMaster && (parsed.role != UserRole.admin || !parsed.active || parsed.status != 'approved')) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          final enforced = AppUserProfile(
+            uid: user.uid,
+            username: parsed.username.isNotEmpty ? parsed.username : 'Admin',
+            email: userEmail,
+            role: UserRole.admin,
+            active: true,
+            status: 'approved',
+            approvalNotified: true,
+          );
+          await rtdbPatch(
+            '/vijaya_holding/users/${user.uid}.json',
+            {
+              ...enforced.toMap(),
+              'updated_at': now,
+            },
+            timeout: const Duration(seconds: 8),
+          );
+          return enforced;
+        }
+        return parsed;
+      }
+
+      // Always auto-create Master Admin profile for wijayaadmin@gmail.com
+      if (isMaster) {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final username = (user.displayName ?? '').trim().isNotEmpty
+            ? user.displayName!.trim()
+            : 'Admin';
+        final masterProfile = AppUserProfile(
+          uid: user.uid,
+          username: username,
+          email: userEmail,
+          role: UserRole.admin,
+          active: true,
+          status: 'approved',
+          approvalNotified: true,
+        );
+        await rtdbPut(
+          '/vijaya_holding/users/${user.uid}.json',
+          {
+            ...masterProfile.toMap(),
+            'created_at': now,
+            'updated_at': now,
+            'created_by': username,
+            'updated_by': username,
+          },
+          timeout: const Duration(seconds: 8),
+        );
+        return masterProfile;
       }
 
       // Profile missing for this uid: check if users node is completely empty (initial admin bootstrap)
@@ -412,17 +681,18 @@ class FirebaseAuthHelper {
       if (allResp.statusCode == 200) {
         final allDecoded = jsonDecode(allResp.body);
         if (allDecoded == null || (allDecoded is Map && allDecoded.isEmpty)) {
-          final email = (user.email ?? '').trim();
           final username = (user.displayName ?? '').trim().isNotEmpty
               ? user.displayName!.trim()
-              : (email.contains('@') ? email.split('@').first : 'Admin');
+              : (userEmail.contains('@') ? userEmail.split('@').first : 'Admin');
           final now = DateTime.now().millisecondsSinceEpoch;
           final bootstrap = AppUserProfile(
             uid: user.uid,
             username: username,
-            email: email,
+            email: userEmail,
             role: UserRole.admin,
             active: true,
+            status: 'approved',
+            approvalNotified: true,
           );
           await rtdbPut(
             '/vijaya_holding/users/${user.uid}.json',

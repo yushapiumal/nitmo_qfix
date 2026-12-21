@@ -106,10 +106,20 @@ let stockMovementsFilter = 'ALL';
 // --------------------------------------------------------------------------
 // FIREBASE AUTHENTICATION & ROLE-BASED USER MANAGEMENT
 // --------------------------------------------------------------------------
+const MASTER_ADMIN_EMAIL = 'wijayaadmin@gmail.com';
 let currentUserProfile = null;
 let allUsersList = [];
 let usersListenerAttached = false;
 let secondaryAuthApp = null;
+let webAuthMode = 'signin'; // 'signin' | 'signup'
+let isProcessingSelfSignup = false;
+let isHandlingManualLogin = false;
+let knownPendingUserIds = new Set();
+let usersInitialLoadDone = false;
+
+function isMasterAdminEmail(email) {
+  return String(email || '').trim().toLowerCase() === MASTER_ADMIN_EMAIL;
+}
 
 function normalizeUserRole(raw) {
   const s = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -191,42 +201,167 @@ function applyUserProfileToHeaderAndNav() {
 
   const navUsers = document.getElementById('navTabUsers');
   const mobUsers = document.getElementById('mobileNavTabUsers');
+  const reqNotifBtn = document.getElementById('userRequestsNotifBtn');
   if (navUsers) navUsers.classList.toggle('hidden', !isAdmin);
   if (mobUsers) mobUsers.classList.toggle('hidden', !isAdmin);
+  if (reqNotifBtn) reqNotifBtn.classList.toggle('hidden', !isAdmin);
 
   if (!isAdmin && currentMainTab === 'users') {
     switchMainTab('catalog');
   }
 }
 
+function hideLoginBanners() {
+  const alertBox = document.getElementById('loginAlert');
+  const infoBox = document.getElementById('loginInfoBanner');
+  if (alertBox) alertBox.classList.add('hidden');
+  if (infoBox) infoBox.classList.add('hidden');
+}
+
+function showLoginAlert(msg, isAmber = false) {
+  const alertBox = document.getElementById('loginAlert');
+  const alertText = document.getElementById('loginAlertText');
+  const infoBox = document.getElementById('loginInfoBanner');
+  if (infoBox) infoBox.classList.add('hidden');
+  if (!alertBox || !alertText) return;
+
+  alertBox.className = isAmber
+    ? 'mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start gap-2 font-medium'
+    : 'mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2 font-medium';
+  alertText.textContent = msg;
+  alertBox.classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function showLoginInfo(msg) {
+  const infoBox = document.getElementById('loginInfoBanner');
+  const infoText = document.getElementById('loginInfoText');
+  const alertBox = document.getElementById('loginAlert');
+  if (alertBox) alertBox.classList.add('hidden');
+  if (!infoBox || !infoText) return;
+  infoText.textContent = msg;
+  infoBox.classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function setWebAuthMode(mode) {
+  webAuthMode = mode === 'signup' ? 'signup' : 'signin';
+  const isSignUp = webAuthMode === 'signup';
+
+  const tabSignIn = document.getElementById('authTabSignIn');
+  const tabSignUp = document.getElementById('authTabSignUp');
+  const activeTabCls = 'py-2 rounded-lg text-xs font-bold bg-white text-blue-700 shadow-xs transition-all cursor-pointer';
+  const inactiveTabCls = 'py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition-all cursor-pointer';
+  if (tabSignIn) tabSignIn.className = isSignUp ? inactiveTabCls : activeTabCls;
+  if (tabSignUp) tabSignUp.className = isSignUp ? activeTabCls : inactiveTabCls;
+
+  const usernameWrap = document.getElementById('signupUsernameWrap');
+  const usernameInput = document.getElementById('signupUsername');
+  const confirmWrap = document.getElementById('signupConfirmWrap');
+  const confirmInput = document.getElementById('signupConfirmPassword');
+  const passInput = document.getElementById('loginPassword');
+  const submitBtn = document.getElementById('loginSubmitBtn');
+
+  if (usernameWrap) usernameWrap.classList.toggle('hidden', !isSignUp);
+  if (usernameInput) usernameInput.required = isSignUp;
+  if (confirmWrap) confirmWrap.classList.toggle('hidden', !isSignUp);
+  if (confirmInput) confirmInput.required = isSignUp;
+  if (passInput) {
+    passInput.autocomplete = isSignUp ? 'new-password' : 'current-password';
+    passInput.placeholder = isSignUp ? 'Minimum 6 characters' : 'Enter password';
+  }
+  if (submitBtn) {
+    submitBtn.innerHTML = isSignUp
+      ? '<span>Create Account &amp; Request Approval</span><i data-lucide="user-plus" class="w-4 h-4"></i>'
+      : '<span>Sign In to Dashboard</span><i data-lucide="arrow-right" class="w-4 h-4"></i>';
+  }
+
+  hideLoginBanners();
+  lucide.createIcons();
+}
+
+function openUserApprovedModal(profile) {
+  const modal = document.getElementById('userApprovedWelcomeModal');
+  if (!modal || !profile) return;
+  const nameEl = document.getElementById('approvedWelcomeUsername');
+  const roleEl = document.getElementById('approvedWelcomeRole');
+  if (nameEl) nameEl.textContent = profile.username || 'User';
+  if (roleEl) roleEl.textContent = getRoleDisplayLabel(profile.role);
+  modal.classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function closeUserApprovedModal() {
+  const modal = document.getElementById('userApprovedWelcomeModal');
+  if (modal) modal.classList.add('hidden');
+}
+
 async function loadOrBootstrapWebUserProfile(user) {
   if (!user) return null;
+  const isMaster = isMasterAdminEmail(user.email);
   let profile = null;
   try {
     if (firebaseDb) {
       const snap = await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).once('value');
       if (snap.exists()) {
         profile = snap.val();
+        if (isMaster && profile && typeof profile === 'object') {
+          const needsRepair =
+            normalizeUserRole(profile.role) !== 'admin' ||
+            profile.active === false ||
+            String(profile.status || '').toLowerCase() !== 'approved';
+          if (needsRepair) {
+            const repairPatch = {
+              role: 'admin',
+              status: 'approved',
+              active: true,
+              approval_notified: true,
+              updated_at: Date.now(),
+            };
+            await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).update(repairPatch);
+            profile = { ...profile, ...repairPatch };
+          }
+        }
       } else {
-        const allSnap = await firebaseDb.ref('vijaya_holding/users').limitToFirst(1).once('value');
-        if (!allSnap.exists()) {
-          const email = String(user.email || '').trim();
-          const username = (user.displayName && user.displayName.trim())
-            ? user.displayName.trim()
-            : (email.includes('@') ? email.split('@')[0] : 'Admin');
-          const now = Date.now();
+        const now = Date.now();
+        const email = String(user.email || '').trim();
+        const username = (user.displayName && user.displayName.trim())
+          ? user.displayName.trim()
+          : (isMaster ? 'Admin' : (email.includes('@') ? email.split('@')[0] : 'Admin'));
+
+        if (isMaster) {
           profile = {
             uid: user.uid,
             username: username,
             email: email,
             role: 'admin',
+            status: 'approved',
             active: true,
+            approval_notified: true,
             created_at: now,
             updated_at: now,
-            created_by: username,
-            updated_by: username,
+            created_by: 'System',
+            updated_by: 'System',
           };
           await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).set(profile);
+        } else {
+          const allSnap = await firebaseDb.ref('vijaya_holding/users').limitToFirst(1).once('value');
+          if (!allSnap.exists()) {
+            profile = {
+              uid: user.uid,
+              username: username,
+              email: email,
+              role: 'admin',
+              status: 'approved',
+              active: true,
+              approval_notified: true,
+              created_at: now,
+              updated_at: now,
+              created_by: username,
+              updated_by: username,
+            };
+            await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).set(profile);
+          }
         }
       }
     }
@@ -234,15 +369,63 @@ async function loadOrBootstrapWebUserProfile(user) {
     console.warn("Failed to load user profile:", err);
   }
 
-  if (!profile || typeof profile !== 'object') return null;
+  if (!profile || typeof profile !== 'object') {
+    if (isMaster) {
+      return {
+        uid: user.uid,
+        username: (user.displayName && user.displayName.trim()) ? user.displayName.trim() : 'Admin',
+        email: String(user.email || MASTER_ADMIN_EMAIL).trim(),
+        role: 'admin',
+        active: true,
+        status: 'approved',
+        approval_notified: true,
+      };
+    }
+    return null;
+  }
+
+  const active = profile.active !== false;
+  const rawStatus = String(profile.status || (active ? 'approved' : 'pending')).trim().toLowerCase();
+  const approvalNotified = profile.approval_notified === undefined ? true : Boolean(profile.approval_notified);
 
   return {
     uid: String(profile.uid || user.uid).trim(),
     username: String(profile.username || profile.user_name || profile.name || user.email?.split('@')[0] || 'User').trim(),
     email: String(profile.email || user.email || '').trim(),
-    role: normalizeUserRole(profile.role),
-    active: profile.active !== false,
+    role: isMaster ? 'admin' : normalizeUserRole(profile.role),
+    active: isMaster ? true : active,
+    status: isMaster ? 'approved' : (rawStatus || 'approved'),
+    approval_notified: isMaster ? true : approvalNotified,
   };
+}
+
+function updatePendingUserBadges(pendingCount, managedCount) {
+  const countBadge = document.getElementById('navUsersCount');
+  if (countBadge) countBadge.textContent = String(managedCount);
+
+  const navPending = document.getElementById('navUsersPendingBadge');
+  const mobPending = document.getElementById('mobileNavUsersPendingBadge');
+  const headerNotifBtn = document.getElementById('userRequestsNotifBtn');
+  const headerNotifCount = document.getElementById('userRequestsNotifCount');
+
+  const hasPending = pendingCount > 0;
+  if (navPending) {
+    navPending.textContent = String(pendingCount);
+    navPending.classList.toggle('hidden', !hasPending);
+  }
+  if (mobPending) {
+    mobPending.textContent = String(pendingCount);
+    mobPending.classList.toggle('hidden', !hasPending);
+  }
+  if (headerNotifCount) {
+    headerNotifCount.textContent = String(pendingCount);
+    headerNotifCount.classList.toggle('hidden', !hasPending);
+  }
+  if (headerNotifBtn) {
+    headerNotifBtn.classList.toggle('text-amber-600', hasPending);
+    headerNotifBtn.classList.toggle('bg-amber-50', hasPending);
+    headerNotifBtn.classList.toggle('text-slate-500', !hasPending);
+  }
 }
 
 function attachUsersListener() {
@@ -254,12 +437,17 @@ function attachUsersListener() {
     if (val && typeof val === 'object') {
       Object.entries(val).forEach(([uid, u]) => {
         if (u && typeof u === 'object') {
+          const active = u.active !== false;
+          const status = String(u.status || (active ? 'approved' : 'disabled')).trim().toLowerCase();
           list.push({
             uid: String(u.uid || uid),
             username: String(u.username || u.name || 'User').trim(),
             email: String(u.email || '').trim(),
             role: normalizeUserRole(u.role),
-            active: u.active !== false,
+            active: active,
+            status: status,
+            approval_notified: u.approval_notified === undefined ? true : Boolean(u.approval_notified),
+            requested_at: u.requested_at || u.created_at || 0,
             created_at: u.created_at || 0,
             updated_at: u.updated_at || 0,
           });
@@ -268,8 +456,22 @@ function attachUsersListener() {
     }
     list.sort((a, b) => a.username.localeCompare(b.username));
     allUsersList = list;
-    const countBadge = document.getElementById('navUsersCount');
-    if (countBadge) countBadge.textContent = String(list.length);
+
+    const pendingUsers = list.filter((u) => u.status === 'pending');
+    const managedUsers = list.filter((u) => u.status !== 'pending');
+
+    if (usersInitialLoadDone) {
+      pendingUsers.forEach((pu) => {
+        if (!knownPendingUserIds.has(pu.uid)) {
+          showToast(`New user signup request: ${pu.username} (${pu.email})`, 'info');
+        }
+      });
+    }
+    knownPendingUserIds = new Set(pendingUsers.map((u) => u.uid));
+    usersInitialLoadDone = true;
+
+    updatePendingUserBadges(pendingUsers.length, managedUsers.length);
+    renderPendingUserRequests();
     if (currentMainTab === 'users') {
       renderUsersTable();
     }
@@ -290,7 +492,74 @@ function detachRealtimeListeners() {
   }
   realtimeListenersAttached = false;
   usersListenerAttached = false;
+  usersInitialLoadDone = false;
+  knownPendingUserIds = new Set();
   dashboardInitializedForUid = null;
+}
+
+async function completeDashboardLogin(user, options = {}) {
+  const profile = await loadOrBootstrapWebUserProfile(user);
+  if (!profile) {
+    try { await firebaseAuth.signOut(); } catch (_) {}
+    currentUserProfile = null;
+    detachRealtimeListeners();
+    showLogin();
+    showLoginAlert("No Wijaya Holding account profile found for this email. Please Sign Up or contact your Administrator.", false);
+    return false;
+  }
+
+  if (profile.status === 'pending') {
+    try { await firebaseAuth.signOut(); } catch (_) {}
+    currentUserProfile = null;
+    detachRealtimeListeners();
+    showLogin();
+    showLoginAlert("Your signup request is still waiting for Admin approval. You will be notified once your account is approved.", true);
+    return false;
+  }
+
+  if (profile.status === 'rejected') {
+    try { await firebaseAuth.signOut(); } catch (_) {}
+    currentUserProfile = null;
+    detachRealtimeListeners();
+    showLogin();
+    showLoginAlert("Your signup request was declined by the Administrator. Please contact your Admin for assistance.", false);
+    return false;
+  }
+
+  if (!profile.active) {
+    try { await firebaseAuth.signOut(); } catch (_) {}
+    currentUserProfile = null;
+    detachRealtimeListeners();
+    showLogin();
+    showLoginAlert("Your account has been disabled. Please contact your Administrator.", false);
+    return false;
+  }
+
+  const justApproved = profile.status === 'approved' && profile.active && profile.approval_notified === false;
+
+  currentUserProfile = profile;
+  dashboardInitializedForUid = user.uid;
+  applyUserProfileToHeaderAndNav();
+  showDashboard();
+  if (profile.role === 'admin') {
+    attachUsersListener();
+  }
+
+  if (justApproved) {
+    currentUserProfile.approval_notified = true;
+    try {
+      if (firebaseDb) {
+        await firebaseDb.ref(`vijaya_holding/users/${user.uid}/approval_notified`).set(true);
+      }
+    } catch (e) {
+      console.warn("Failed to mark approval_notified:", e);
+    }
+    openUserApprovedModal(profile);
+  } else if (options.showSignInToast) {
+    showToast(`Signed in as ${profile.username} (${getRoleDisplayLabel(profile.role)})`, "success");
+  }
+
+  return true;
 }
 
 function checkAuthOnLoad() {
@@ -300,33 +569,13 @@ function checkAuthOnLoad() {
   }
 
   firebaseAuth.onAuthStateChanged(async (user) => {
+    if (isProcessingSelfSignup || isHandlingManualLogin) {
+      return;
+    }
+
     if (user && !user.isAnonymous) {
       if (dashboardInitializedForUid !== user.uid) {
-        const profile = await loadOrBootstrapWebUserProfile(user);
-        if (!profile || !profile.active) {
-          const errMsg = profile && !profile.active
-            ? "Your account has been disabled. Please contact your Administrator."
-            : "No active Wijaya Holding account profile found. Please contact your Administrator.";
-          try { await firebaseAuth.signOut(); } catch (_) {}
-          currentUserProfile = null;
-          detachRealtimeListeners();
-          showLogin();
-          const alertBox = document.getElementById('loginAlert');
-          const alertText = document.getElementById('loginAlertText');
-          if (alertBox && alertText) {
-            alertText.textContent = errMsg;
-            alertBox.classList.remove('hidden');
-            lucide.createIcons();
-          }
-          return;
-        }
-        currentUserProfile = profile;
-        dashboardInitializedForUid = user.uid;
-        applyUserProfileToHeaderAndNav();
-        showDashboard();
-        if (profile.role === 'admin') {
-          attachUsersListener();
-        }
+        await completeDashboardLogin(user, { showSignInToast: false });
       }
     } else {
       currentUserProfile = null;
@@ -351,25 +600,142 @@ function showDashboard() {
   initFirebaseListener();
 }
 
+async function handleAuthFormSubmit(e) {
+  if (webAuthMode === 'signup') {
+    await handleWebSignUp(e);
+  } else {
+    await handleLogin(e);
+  }
+}
+
+async function handleWebSignUp(e) {
+  e.preventDefault();
+  const usernameInput = document.getElementById('signupUsername');
+  const emailInput = document.getElementById('loginEmail');
+  const passInput = document.getElementById('loginPassword');
+  const confirmInput = document.getElementById('signupConfirmPassword');
+  const submitBtn = document.getElementById('loginSubmitBtn');
+
+  const username = (usernameInput ? usernameInput.value : '').trim();
+  const email = (emailInput ? emailInput.value : '').trim();
+  const pass = passInput ? passInput.value : '';
+  const confirmPass = confirmInput ? confirmInput.value : '';
+
+  if (!firebaseAuth || !firebaseDb) {
+    showLoginAlert("Firebase SDK failed to load. Please refresh the page.", false);
+    return;
+  }
+
+  if (!username) {
+    showLoginAlert("Please enter your Username.", false);
+    return;
+  }
+  if (!email || !email.includes('@')) {
+    showLoginAlert("Please enter a valid Email Address.", false);
+    return;
+  }
+  if (pass.length < 6) {
+    showLoginAlert("Password must be at least 6 characters.", false);
+    return;
+  }
+  if (pass !== confirmPass) {
+    showLoginAlert("Passwords do not match.", false);
+    return;
+  }
+
+  hideLoginBanners();
+  isProcessingSelfSignup = true;
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span>Submitting signup request...</span>';
+  }
+
+  try {
+    const cred = await firebaseAuth.createUserWithEmailAndPassword(email, pass);
+    try {
+      await cred.user.updateProfile({ displayName: username });
+    } catch (_) {}
+
+    const now = Date.now();
+    const isMaster = isMasterAdminEmail(email);
+    const userPayload = {
+      uid: cred.user.uid,
+      username: username,
+      email: email,
+      role: isMaster ? 'admin' : 'staff',
+      status: isMaster ? 'approved' : 'pending',
+      active: isMaster,
+      approval_notified: isMaster,
+      requested_at: now,
+      created_at: now,
+      updated_at: now,
+      created_by: username,
+      updated_by: username,
+    };
+
+    await firebaseDb.ref(`vijaya_holding/users/${cred.user.uid}`).set(userPayload);
+
+    if (passInput) passInput.value = '';
+    if (confirmInput) confirmInput.value = '';
+    if (usernameInput) usernameInput.value = '';
+
+    if (isMaster) {
+      isProcessingSelfSignup = false;
+      await completeDashboardLogin(cred.user, { showSignInToast: true });
+      return;
+    }
+
+    try {
+      await firebaseAuth.signOut();
+    } catch (_) {}
+
+    setWebAuthMode('signin');
+    if (emailInput) emailInput.value = email;
+    showLoginInfo("Signup request sent! Waiting for Admin approval. You will be notified on your first login once the Admin approves your account.");
+  } catch (err) {
+    let msg = "Sign up failed. Please try again.";
+    if (err && err.code === 'auth/email-already-in-use') {
+      msg = "This email is already registered. Please switch to Sign In.";
+    } else if (err && err.code === 'auth/invalid-email') {
+      msg = "Please enter a valid email address.";
+    } else if (err && err.code === 'auth/weak-password') {
+      msg = "Password is too weak. Use at least 6 characters.";
+    } else if (err && err.code === 'auth/operation-not-allowed') {
+      msg = "Email/Password sign-up is not enabled in Firebase Console yet.";
+    } else if (err && err.code === 'auth/network-request-failed') {
+      msg = "Network error. Please check your internet connection.";
+    } else if (err && err.message) {
+      msg = err.message;
+    }
+    showLoginAlert(msg, false);
+  } finally {
+    isProcessingSelfSignup = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = webAuthMode === 'signup'
+        ? '<span>Create Account &amp; Request Approval</span><i data-lucide="user-plus" class="w-4 h-4"></i>'
+        : '<span>Sign In to Dashboard</span><i data-lucide="arrow-right" class="w-4 h-4"></i>';
+      lucide.createIcons();
+    }
+  }
+}
+
 async function handleLogin(e) {
   e.preventDefault();
   const emailInput = document.getElementById('loginEmail');
   const passInput = document.getElementById('loginPassword');
-  const alertBox = document.getElementById('loginAlert');
-  const alertText = document.getElementById('loginAlertText');
   const submitBtn = document.getElementById('loginSubmitBtn');
 
   const email = (emailInput ? emailInput.value : '').trim();
   const pass = passInput ? passInput.value : '';
 
   if (!firebaseAuth) {
-    alertText.textContent = "Firebase Authentication SDK failed to load. Please refresh.";
-    alertBox.classList.remove('hidden');
-    lucide.createIcons();
+    showLoginAlert("Firebase Authentication SDK failed to load. Please refresh.", false);
     return;
   }
 
-  alertBox.classList.add('hidden');
+  hideLoginBanners();
+  isHandlingManualLogin = true;
   if (submitBtn) {
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<span>Signing in...</span>';
@@ -378,18 +744,7 @@ async function handleLogin(e) {
   try {
     const cred = await firebaseAuth.signInWithEmailAndPassword(email, pass);
     if (passInput) passInput.value = '';
-    const profile = await loadOrBootstrapWebUserProfile(cred.user);
-    if (!profile || !profile.active) {
-      await firebaseAuth.signOut();
-      const errMsg = profile && !profile.active
-        ? "Your account has been disabled. Please contact your Administrator."
-        : "No active account profile found for this email. Contact Administrator.";
-      alertText.textContent = errMsg;
-      alertBox.classList.remove('hidden');
-      lucide.createIcons();
-      return;
-    }
-    showToast(`Signed in as ${profile.username} (${getRoleDisplayLabel(profile.role)})`, "success");
+    await completeDashboardLogin(cred.user, { showSignInToast: true });
   } catch (err) {
     let msg = "Invalid email or password. Please check your credentials.";
     if (err && err.code === 'auth/too-many-requests') {
@@ -401,13 +756,14 @@ async function handleLogin(e) {
     } else if (err && err.code === 'auth/operation-not-allowed') {
       msg = "Email/Password sign-in is not enabled in Firebase Console yet.";
     }
-    alertText.textContent = msg;
-    alertBox.classList.remove('hidden');
-    lucide.createIcons();
+    showLoginAlert(msg, false);
   } finally {
+    isHandlingManualLogin = false;
     if (submitBtn) {
       submitBtn.disabled = false;
-      submitBtn.innerHTML = '<span>Sign In to Dashboard</span><i data-lucide="arrow-right" class="w-4 h-4"></i>';
+      submitBtn.innerHTML = webAuthMode === 'signup'
+        ? '<span>Create Account &amp; Request Approval</span><i data-lucide="user-plus" class="w-4 h-4"></i>'
+        : '<span>Sign In to Dashboard</span><i data-lucide="arrow-right" class="w-4 h-4"></i>';
       lucide.createIcons();
     }
   }
@@ -445,9 +801,167 @@ function togglePasswordVisibility() {
 }
 
 // --------------------------------------------------------------------------
-// ADMIN-ONLY USER MANAGEMENT UI & CRUD
+// ADMIN-ONLY USER MANAGEMENT UI & CRUD (INCLUDING SELF-SIGNUP APPROVALS)
 // --------------------------------------------------------------------------
+function renderPendingUserRequests() {
+  const section = document.getElementById('pendingUserRequestsSection');
+  const listEl = document.getElementById('pendingUserRequestsList');
+  const countEl = document.getElementById('pendingUserRequestsCount');
+  if (!section || !listEl) return;
+
+  if (!isCurrentUserAdmin()) {
+    section.classList.add('hidden');
+    return;
+  }
+
+  const pendingUsers = allUsersList
+    .filter((u) => u.status === 'pending')
+    .sort((a, b) => (b.requested_at || b.created_at || 0) - (a.requested_at || a.created_at || 0));
+
+  if (countEl) countEl.textContent = String(pendingUsers.length);
+
+  if (pendingUsers.length === 0) {
+    section.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+
+  section.classList.remove('hidden');
+
+  let html = '';
+  pendingUsers.forEach((u) => {
+    const safeUidAttr = escapeHtml(u.uid).replace(/'/g, "\\'");
+    const safeUidId = encodeURIComponent(u.uid);
+    const reqTimeStr = u.requested_at
+      ? new Date(u.requested_at).toLocaleString()
+      : 'Just now';
+
+    html += `
+      <div class="bg-white border border-amber-200 rounded-xl p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-full bg-amber-100 border border-amber-300 text-amber-800 font-bold text-xs flex items-center justify-center shrink-0">
+            ${escapeHtml(getUserInitials(u.username))}
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(u.username)}</span>
+              <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">Pending Approval</span>
+            </div>
+            <div class="text-xs text-slate-600 truncate">${escapeHtml(u.email)}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Requested: ${escapeHtml(reqTimeStr)}</div>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+          <div class="flex items-center gap-1.5">
+            <label for="pendingRole_${safeUidId}" class="text-[11px] font-bold text-slate-500">Role:</label>
+            <select
+              id="pendingRole_${safeUidId}"
+              class="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            >
+              <option value="staff" selected>Staff</option>
+              <option value="stock_manager">Stock Manager</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              onclick="approvePendingUser('${safeUidAttr}')"
+              class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors cursor-pointer"
+            >
+              <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+              <span>Approve &amp; Add</span>
+            </button>
+            <button
+              type="button"
+              onclick="rejectPendingUser('${safeUidAttr}')"
+              class="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition-colors cursor-pointer"
+            >
+              <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
+              <span>Reject</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  });
+
+  listEl.innerHTML = html;
+  lucide.createIcons();
+}
+
+async function approvePendingUser(uid) {
+  if (!isCurrentUserAdmin() || !firebaseDb) {
+    showToast("Permission denied: Admin only.", "error");
+    return;
+  }
+  const user = allUsersList.find((u) => u.uid === uid);
+  if (!user) return;
+
+  const roleSelect = document.getElementById(`pendingRole_${encodeURIComponent(uid)}`);
+  const selectedRole = normalizeUserRole(roleSelect ? roleSelect.value : 'staff');
+  const now = Date.now();
+  const actorName = getAuthenticatedUserName();
+  const actorUid = getAuthenticatedUserId();
+
+  try {
+    await firebaseDb.ref(`vijaya_holding/users/${uid}`).update({
+      role: selectedRole,
+      status: 'approved',
+      active: true,
+      approval_notified: false,
+      approved_by: actorName,
+      approved_by_uid: actorUid,
+      approved_at: now,
+      updated_at: now,
+      updated_by: actorName,
+      updated_by_uid: actorUid,
+    });
+    showToast(`Approved "${user.username}" as ${getRoleDisplayLabel(selectedRole)}! They will be notified on login.`, "success");
+  } catch (err) {
+    console.error("Approve user failed:", err);
+    showToast(err?.message || "Failed to approve user.", "error");
+  }
+}
+
+async function rejectPendingUser(uid) {
+  if (!isCurrentUserAdmin() || !firebaseDb) {
+    showToast("Permission denied: Admin only.", "error");
+    return;
+  }
+  const user = allUsersList.find((u) => u.uid === uid);
+  if (!user) return;
+
+  if (!confirm(`Reject signup request from "${user.username}" (${user.email})?`)) {
+    return;
+  }
+
+  const now = Date.now();
+  const actorName = getAuthenticatedUserName();
+  const actorUid = getAuthenticatedUserId();
+
+  try {
+    await firebaseDb.ref(`vijaya_holding/users/${uid}`).update({
+      status: 'rejected',
+      active: false,
+      rejected_by: actorName,
+      rejected_by_uid: actorUid,
+      rejected_at: now,
+      updated_at: now,
+      updated_by: actorName,
+      updated_by_uid: actorUid,
+    });
+    showToast(`Declined signup request for "${user.username}".`, "info");
+  } catch (err) {
+    console.error("Reject user failed:", err);
+    showToast(err?.message || "Failed to reject user request.", "error");
+  }
+}
+
 function renderUsersTable() {
+  renderPendingUserRequests();
+
   const tbody = document.getElementById('usersTableBody');
   if (!tbody) return;
 
@@ -460,9 +974,10 @@ function renderUsersTable() {
   const roleFilter = document.getElementById('usersRoleFilter')?.value || 'ALL';
 
   const filtered = allUsersList.filter((u) => {
+    if (u.status === 'pending') return false;
     if (roleFilter !== 'ALL' && u.role !== roleFilter) return false;
     if (query) {
-      const hay = `${u.username} ${u.email} ${getRoleDisplayLabel(u.role)}`.toLowerCase();
+      const hay = `${u.username} ${u.email} ${getRoleDisplayLabel(u.role)} ${u.status}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -485,7 +1000,9 @@ function renderUsersTable() {
 
     const statusBadge = u.active
       ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Active</span>`
-      : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>Disabled</span>`;
+      : (u.status === 'rejected'
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Rejected</span>`
+          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>Disabled</span>`);
 
     const safeUid = escapeHtml(u.uid).replace(/'/g, "\\'");
     html += `
@@ -671,7 +1188,9 @@ async function saveUserAccount(e) {
         username: username,
         email: email,
         role: role,
+        status: 'approved',
         active: true,
+        approval_notified: true,
         created_at: now,
         updated_at: now,
         created_by: actorName,
@@ -684,6 +1203,7 @@ async function saveUserAccount(e) {
       closeUserModal();
     } else {
       // EDIT EXISTING USER profile in RTDB
+      const existing = allUsersList.find((u) => u.uid === uid);
       const patch = {
         username: username,
         role: role,
@@ -692,6 +1212,12 @@ async function saveUserAccount(e) {
         updated_by: actorName,
         updated_by_uid: actorUid,
       };
+      if (active) {
+        patch.status = 'approved';
+        if (existing && (existing.status === 'pending' || existing.status === 'rejected')) {
+          patch.approval_notified = false;
+        }
+      }
       await firebaseDb.ref(`vijaya_holding/users/${uid}`).update(patch);
 
       if (uid === getAuthenticatedUserId() && currentUserProfile) {
