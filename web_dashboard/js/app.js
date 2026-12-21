@@ -345,23 +345,24 @@ async function loadOrBootstrapWebUserProfile(user) {
           };
           await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).set(profile);
         } else {
-          const allSnap = await firebaseDb.ref('vijaya_holding/users').limitToFirst(1).once('value');
-          if (!allSnap.exists()) {
-            profile = {
-              uid: user.uid,
-              username: username,
-              email: email,
-              role: 'admin',
-              status: 'approved',
-              active: true,
-              approval_notified: true,
-              created_at: now,
-              updated_at: now,
-              created_by: username,
-              updated_by: username,
-            };
-            await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).set(profile);
-          }
+          // Non-master user exists in Firebase Auth without an RTDB profile yet
+          // (e.g., signed up before rules were deployed): submit a pending request automatically.
+          const pendingProfile = {
+            uid: user.uid,
+            username: username,
+            email: email,
+            role: 'staff',
+            status: 'pending',
+            active: false,
+            approval_notified: false,
+            requested_at: now,
+            created_at: now,
+            updated_at: now,
+            created_by: username,
+            updated_by: username,
+          };
+          await firebaseDb.ref(`vijaya_holding/users/${user.uid}`).set(pendingProfile);
+          profile = pendingProfile;
         }
       }
     }
@@ -428,54 +429,87 @@ function updatePendingUserBadges(pendingCount, managedCount) {
   }
 }
 
+function getPendingSignupUsers() {
+  if (!isCurrentUserAdmin()) return [];
+  return allUsersList
+    .filter((u) => u.status === 'pending')
+    .sort((a, b) => (b.requested_at || b.created_at || 0) - (a.requested_at || a.created_at || 0));
+}
+
+function processUsersSnapshotData(val) {
+  const list = [];
+  if (val && typeof val === 'object') {
+    Object.entries(val).forEach(([uid, u]) => {
+      if (u && typeof u === 'object') {
+        const active = u.active !== false;
+        const status = String(u.status || (active ? 'approved' : 'disabled')).trim().toLowerCase();
+        list.push({
+          uid: String(u.uid || uid),
+          username: String(u.username || u.name || 'User').trim(),
+          email: String(u.email || '').trim(),
+          role: normalizeUserRole(u.role),
+          active: active,
+          status: status,
+          approval_notified: u.approval_notified === undefined ? true : Boolean(u.approval_notified),
+          requested_at: u.requested_at || u.created_at || 0,
+          created_at: u.created_at || 0,
+          updated_at: u.updated_at || 0,
+        });
+      }
+    });
+  }
+  list.sort((a, b) => a.username.localeCompare(b.username));
+  allUsersList = list;
+
+  const pendingUsers = list.filter((u) => u.status === 'pending');
+  const managedUsers = list.filter((u) => u.status !== 'pending');
+
+  if (usersInitialLoadDone) {
+    pendingUsers.forEach((pu) => {
+      if (!knownPendingUserIds.has(pu.uid)) {
+        showToast(`New user signup request: ${pu.username} (${pu.email})`, 'info');
+      }
+    });
+  }
+  knownPendingUserIds = new Set(pendingUsers.map((u) => u.uid));
+  usersInitialLoadDone = true;
+
+  updatePendingUserBadges(pendingUsers.length, managedUsers.length);
+  renderPendingUserRequests();
+  if (typeof updateApprovalNotifications === 'function') {
+    updateApprovalNotifications();
+  }
+  if (currentMainTab === 'users') {
+    renderUsersTable();
+  }
+}
+
 function attachUsersListener() {
   if (!firebaseDb || !isCurrentUserAdmin() || usersListenerAttached) return;
   usersListenerAttached = true;
-  firebaseDb.ref('vijaya_holding/users').on('value', (snap) => {
-    const val = snap.val();
-    const list = [];
-    if (val && typeof val === 'object') {
-      Object.entries(val).forEach(([uid, u]) => {
-        if (u && typeof u === 'object') {
-          const active = u.active !== false;
-          const status = String(u.status || (active ? 'approved' : 'disabled')).trim().toLowerCase();
-          list.push({
-            uid: String(u.uid || uid),
-            username: String(u.username || u.name || 'User').trim(),
-            email: String(u.email || '').trim(),
-            role: normalizeUserRole(u.role),
-            active: active,
-            status: status,
-            approval_notified: u.approval_notified === undefined ? true : Boolean(u.approval_notified),
-            requested_at: u.requested_at || u.created_at || 0,
-            created_at: u.created_at || 0,
-            updated_at: u.updated_at || 0,
-          });
+  firebaseDb.ref('vijaya_holding/users').on(
+    'value',
+    (snap) => {
+      processUsersSnapshotData(snap.val());
+    },
+    async (err) => {
+      console.error("Failed to listen to vijaya_holding/users:", err);
+      usersListenerAttached = false;
+      // Fallback REST read in case SDK listener hit a transient auth race
+      try {
+        const res = await rtdbFetch('/vijaya_holding/users.json');
+        if (res.ok) {
+          const data = await res.json();
+          processUsersSnapshotData(data);
+          return;
         }
-      });
+      } catch (_) {}
+      showToast(
+        "Unable to read user signup requests. Please deploy database.rules.json (firebase deploy --only database).",
+        "error"
+      );
     }
-    list.sort((a, b) => a.username.localeCompare(b.username));
-    allUsersList = list;
-
-    const pendingUsers = list.filter((u) => u.status === 'pending');
-    const managedUsers = list.filter((u) => u.status !== 'pending');
-
-    if (usersInitialLoadDone) {
-      pendingUsers.forEach((pu) => {
-        if (!knownPendingUserIds.has(pu.uid)) {
-          showToast(`New user signup request: ${pu.username} (${pu.email})`, 'info');
-        }
-      });
-    }
-    knownPendingUserIds = new Set(pendingUsers.map((u) => u.uid));
-    usersInitialLoadDone = true;
-
-    updatePendingUserBadges(pendingUsers.length, managedUsers.length);
-    renderPendingUserRequests();
-    if (currentMainTab === 'users') {
-      renderUsersTable();
-    }
-  });
+  );
 }
 
 function detachRealtimeListeners() {
@@ -891,7 +925,7 @@ function renderPendingUserRequests() {
   lucide.createIcons();
 }
 
-async function approvePendingUser(uid) {
+async function approvePendingUser(uid, roleSelectId) {
   if (!isCurrentUserAdmin() || !firebaseDb) {
     showToast("Permission denied: Admin only.", "error");
     return;
@@ -899,7 +933,11 @@ async function approvePendingUser(uid) {
   const user = allUsersList.find((u) => u.uid === uid);
   if (!user) return;
 
-  const roleSelect = document.getElementById(`pendingRole_${encodeURIComponent(uid)}`);
+  const targetSelectId = roleSelectId || `pendingRole_${encodeURIComponent(uid)}`;
+  const roleSelect =
+    document.getElementById(targetSelectId) ||
+    document.getElementById(`pendingRole_${encodeURIComponent(uid)}`) ||
+    document.getElementById(`modalPendingRole_${encodeURIComponent(uid)}`);
   const selectedRole = normalizeUserRole(roleSelect ? roleSelect.value : 'staff');
   const now = Date.now();
   const actorName = getAuthenticatedUserName();
@@ -6615,8 +6653,9 @@ function formatApprovalTime(rawTs) {
 }
 
 function updateApprovalNotifications() {
-  const pending = getPendingApprovalItems();
-  const count = pending.length;
+  const pendingItems = getPendingApprovalItems();
+  const pendingUsers = getPendingSignupUsers();
+  const count = pendingItems.length + pendingUsers.length;
 
   const countBadge = document.getElementById('approvalNotifCount');
   const bellBtn = document.getElementById('approvalNotifBtn');
@@ -6635,11 +6674,18 @@ function updateApprovalNotifications() {
     if (count > 0) {
       bellBtn.classList.add('text-amber-700', 'bg-amber-50');
       bellBtn.classList.remove('text-slate-500');
-      bellBtn.title = `${count} item${count === 1 ? '' : 's'} waiting for Admin Approval`;
+      const parts = [];
+      if (pendingUsers.length > 0) {
+        parts.push(`${pendingUsers.length} user signup${pendingUsers.length === 1 ? '' : 's'}`);
+      }
+      if (pendingItems.length > 0) {
+        parts.push(`${pendingItems.length} item${pendingItems.length === 1 ? '' : 's'}`);
+      }
+      bellBtn.title = `${parts.join(', ')} waiting for Admin Approval`;
     } else {
       bellBtn.classList.remove('text-amber-700', 'bg-amber-50');
       bellBtn.classList.add('text-slate-500');
-      bellBtn.title = 'Admin Approval Requests (0)';
+      bellBtn.title = 'Admin Approval & Signup Notifications (0)';
     }
   }
 
@@ -6692,6 +6738,9 @@ function updateEditModalApprovalBanner(item) {
 }
 
 function openApprovalModal() {
+  if (isCurrentUserAdmin()) {
+    attachUsersListener();
+  }
   renderApprovalModalList();
   const modal = document.getElementById('approvalModal');
   if (modal) modal.classList.remove('hidden');
@@ -6708,99 +6757,187 @@ function renderApprovalModalList() {
   const modalCountBadge = document.getElementById('approvalModalCountBadge');
   if (!listEl) return;
 
-  const pending = getPendingApprovalItems();
-  if (modalCountBadge) modalCountBadge.textContent = String(pending.length);
+  const pendingUsers = getPendingSignupUsers();
+  const pendingItems = getPendingApprovalItems();
+  const totalCount = pendingUsers.length + pendingItems.length;
+  if (modalCountBadge) modalCountBadge.textContent = String(totalCount);
 
-  if (pending.length === 0) {
+  if (totalCount === 0) {
     listEl.innerHTML = `
       <div class="py-12 text-center">
         <div class="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3 border border-emerald-200">
           <i data-lucide="check-circle-2" class="w-6 h-6"></i>
         </div>
         <h3 class="text-sm font-bold text-slate-800">All Caught Up!</h3>
-        <p class="text-xs text-slate-500 mt-1">There are no items currently waiting for admin approval.</p>
+        <p class="text-xs text-slate-500 mt-1">There are no pending user signup requests or item approvals.</p>
       </div>
     `;
     lucide.createIcons();
     return;
   }
 
-  listEl.innerHTML = pending.map((it) => {
-    const key = it._key || '';
-    const name = it.item_name || 'Unnamed Item';
-    const sku = it.numeric_sku || it.sku || it.item_code || '-';
-    const category = it.category || '';
-    const model = it.model || '';
-    const qtyNum = getItemQtyNumber(it);
-    const uom = it.uom || '';
-    const price = it.price || it.itemRetailPrice || '0';
-    const photo = it.photo_url || '';
-    const photoSrc = formatPhotoSrc(photo);
-    const comment = String(it.admin_approval_comment || '').trim();
-    const reqBy = String(it.admin_approval_requested_by || '').trim();
-    const reqTime = formatApprovalTime(it.admin_approval_requested_at || it.updated_at);
+  let html = '';
 
-    const imgHtml = (photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://'))))
-      ? `<div class="w-12 h-12 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative flex items-center justify-center">
-          <img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Thumbnail" class="w-full h-full object-cover ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');" />
-          <div class="${photoSrc ? 'hidden' : ''} placeholder-avatar w-full h-full flex items-center justify-center text-slate-300 absolute inset-0"><i data-lucide="package" class="w-5 h-5"></i></div>
-        </div>`
-      : `<div class="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-300 shrink-0">
-          <i data-lucide="package" class="w-5 h-5"></i>
-        </div>`;
-
-    return `
-      <div class="bg-white border border-amber-200 rounded-xl p-3.5 sm:p-4 shadow-2xs hover:border-amber-400 transition-colors">
-        <div class="flex items-start gap-3">
-          ${imgHtml}
-          <div class="min-w-0 flex-1">
-            <div class="flex items-start justify-between gap-2 flex-wrap">
-              <div class="min-w-0">
-                <h4 class="text-sm font-bold text-slate-900 leading-snug break-words">${escapeHtml(name)}</h4>
-                <div class="flex items-center gap-1.5 flex-wrap mt-1">
-                  <span class="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">${escapeHtml(sku)}</span>
-                  ${category ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">${escapeHtml(category)}</span>` : ''}
-                  ${model ? `<span class="text-[10px] text-slate-500">Model: ${escapeHtml(model)}</span>` : ''}
-                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Qty: ${qtyNum} ${escapeHtml(uom)}</span>
-                  <span class="text-[10px] font-semibold text-emerald-700">Rs. ${escapeHtml(String(price))}</span>
-                </div>
-              </div>
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
-                <i data-lucide="shield-alert" class="w-3 h-3"></i> Pending
-              </span>
-            </div>
-
-            <!-- Comment Box -->
-            <div class="mt-2.5 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200/80">
-              <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-0.5">Comment</div>
-              <div class="text-xs text-slate-800 font-medium break-words">
-                ${comment ? escapeHtml(comment) : '<span class="italic text-slate-400">No comment provided</span>'}
-              </div>
-              ${(reqBy || reqTime) ? `
-                <div class="text-[10px] text-amber-800/80 mt-1 flex items-center gap-2 flex-wrap">
-                  ${reqBy ? `<span>Requested by: <strong>${escapeHtml(reqBy)}</strong></span>` : ''}
-                  ${reqTime ? `<span>• ${escapeHtml(reqTime)}</span>` : ''}
-                </div>
-              ` : ''}
-            </div>
-
-            <!-- Actions -->
-            <div class="mt-3 flex items-center justify-end gap-2 flex-wrap">
-              <button
-                type="button"
-                onclick="editItemFromApprovalModal('${escapeHtml(key)}')"
-                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-              >
-                <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-                <span>Edit Item</span>
-              </button>
-            </div>
+  // 1. Pending User Signup Requests (Admin only)
+  if (pendingUsers.length > 0) {
+    html += `
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
+            <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+            <span>New User Signup Requests (${pendingUsers.length})</span>
           </div>
+          <button
+            type="button"
+            onclick="closeApprovalModal(); switchMainTab('users');"
+            class="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+          >
+            Open Users Tab &rarr;
+          </button>
         </div>
+        ${pendingUsers.map((u) => {
+          const safeUidAttr = escapeHtml(u.uid).replace(/'/g, "\\'");
+          const safeUidId = encodeURIComponent(u.uid);
+          const modalSelectId = `modalPendingRole_${safeUidId}`;
+          const reqTimeStr = u.requested_at ? new Date(u.requested_at).toLocaleString() : 'Just now';
+          return `
+            <div class="bg-white border border-blue-200 rounded-xl p-3.5 sm:p-4 shadow-2xs hover:border-blue-400 transition-colors">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-10 h-10 rounded-full bg-blue-100 border border-blue-200 text-blue-800 font-bold text-xs flex items-center justify-center shrink-0">
+                    ${escapeHtml(getUserInitials(u.username))}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(u.username)}</span>
+                      <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">Signup Pending</span>
+                    </div>
+                    <div class="text-xs text-slate-600 truncate">${escapeHtml(u.email)}</div>
+                    <div class="text-[10px] text-slate-400 mt-0.5">Requested: ${escapeHtml(reqTimeStr)}</div>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <select
+                    id="${modalSelectId}"
+                    class="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  >
+                    <option value="staff" selected>Staff</option>
+                    <option value="stock_manager">Stock Manager</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <button
+                    type="button"
+                    onclick="approvePendingUser('${safeUidAttr}', '${modalSelectId}')"
+                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer"
+                  >
+                    <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+                    <span>Approve &amp; Add</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick="rejectPendingUser('${safeUidAttr}')"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 cursor-pointer"
+                  >
+                    <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
+                    <span>Reject</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('')}
       </div>
     `;
-  }).join('');
+  }
 
+  // 2. Item Approval Requests
+  if (pendingItems.length > 0) {
+    html += `
+      <div class="space-y-2.5 ${pendingUsers.length > 0 ? 'pt-3 border-t border-slate-200' : ''}">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+          <i data-lucide="shield-alert" class="w-3.5 h-3.5"></i>
+          <span>Item Approval Requests (${pendingItems.length})</span>
+        </div>
+        ${pendingItems.map((it) => {
+          const key = it._key || '';
+          const name = it.item_name || 'Unnamed Item';
+          const sku = it.numeric_sku || it.sku || it.item_code || '-';
+          const category = it.category || '';
+          const model = it.model || '';
+          const qtyNum = getItemQtyNumber(it);
+          const uom = it.uom || '';
+          const price = it.price || it.itemRetailPrice || '0';
+          const photo = it.photo_url || '';
+          const photoSrc = formatPhotoSrc(photo);
+          const comment = String(it.admin_approval_comment || '').trim();
+          const reqBy = String(it.admin_approval_requested_by || '').trim();
+          const reqTime = formatApprovalTime(it.admin_approval_requested_at || it.updated_at);
+
+          const imgHtml = (photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://'))))
+            ? `<div class="w-12 h-12 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative flex items-center justify-center">
+                <img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Thumbnail" class="w-full h-full object-cover ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');" />
+                <div class="${photoSrc ? 'hidden' : ''} placeholder-avatar w-full h-full flex items-center justify-center text-slate-300 absolute inset-0"><i data-lucide="package" class="w-5 h-5"></i></div>
+              </div>`
+            : `<div class="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-300 shrink-0">
+                <i data-lucide="package" class="w-5 h-5"></i>
+              </div>`;
+
+          return `
+            <div class="bg-white border border-amber-200 rounded-xl p-3.5 sm:p-4 shadow-2xs hover:border-amber-400 transition-colors">
+              <div class="flex items-start gap-3">
+                ${imgHtml}
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-start justify-between gap-2 flex-wrap">
+                    <div class="min-w-0">
+                      <h4 class="text-sm font-bold text-slate-900 leading-snug break-words">${escapeHtml(name)}</h4>
+                      <div class="flex items-center gap-1.5 flex-wrap mt-1">
+                        <span class="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">${escapeHtml(sku)}</span>
+                        ${category ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">${escapeHtml(category)}</span>` : ''}
+                        ${model ? `<span class="text-[10px] text-slate-500">Model: ${escapeHtml(model)}</span>` : ''}
+                        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Qty: ${qtyNum} ${escapeHtml(uom)}</span>
+                        <span class="text-[10px] font-semibold text-emerald-700">Rs. ${escapeHtml(String(price))}</span>
+                      </div>
+                    </div>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                      <i data-lucide="shield-alert" class="w-3 h-3"></i> Pending
+                    </span>
+                  </div>
+
+                  <!-- Comment Box -->
+                  <div class="mt-2.5 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200/80">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-0.5">Comment</div>
+                    <div class="text-xs text-slate-800 font-medium break-words">
+                      ${comment ? escapeHtml(comment) : '<span class="italic text-slate-400">No comment provided</span>'}
+                    </div>
+                    ${(reqBy || reqTime) ? `
+                      <div class="text-[10px] text-amber-800/80 mt-1 flex items-center gap-2 flex-wrap">
+                        ${reqBy ? `<span>Requested by: <strong>${escapeHtml(reqBy)}</strong></span>` : ''}
+                        ${reqTime ? `<span>• ${escapeHtml(reqTime)}</span>` : ''}
+                      </div>
+                    ` : ''}
+                  </div>
+
+                  <!-- Actions -->
+                  <div class="mt-3 flex items-center justify-end gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onclick="editItemFromApprovalModal('${escapeHtml(key)}')"
+                      class="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                      <span>Edit Item</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  listEl.innerHTML = html;
   lucide.createIcons();
 }
 

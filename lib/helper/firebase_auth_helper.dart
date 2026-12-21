@@ -672,41 +672,35 @@ class FirebaseAuthHelper {
         return masterProfile;
       }
 
-      // Profile missing for this uid: check if users node is completely empty (initial admin bootstrap)
-      final allResp = await rtdbGet(
-        '/vijaya_holding/users.json',
-        queryParameters: const {'shallow': 'true'},
+      // Non-master user exists in Firebase Auth without an RTDB profile yet
+      // (e.g., signed up before database rules were deployed): submit a pending request automatically.
+      final username = (user.displayName ?? '').trim().isNotEmpty
+          ? user.displayName!.trim()
+          : (userEmail.contains('@') ? userEmail.split('@').first : 'User');
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final pendingProfile = AppUserProfile(
+        uid: user.uid,
+        username: username,
+        email: userEmail,
+        role: UserRole.staff,
+        active: false,
+        status: 'pending',
+        approvalNotified: false,
+      );
+      final putResp = await rtdbPut(
+        '/vijaya_holding/users/${user.uid}.json',
+        {
+          ...pendingProfile.toMap(),
+          'requested_at': now,
+          'created_at': now,
+          'updated_at': now,
+          'created_by': username,
+          'updated_by': username,
+        },
         timeout: const Duration(seconds: 8),
       );
-      if (allResp.statusCode == 200) {
-        final allDecoded = jsonDecode(allResp.body);
-        if (allDecoded == null || (allDecoded is Map && allDecoded.isEmpty)) {
-          final username = (user.displayName ?? '').trim().isNotEmpty
-              ? user.displayName!.trim()
-              : (userEmail.contains('@') ? userEmail.split('@').first : 'Admin');
-          final now = DateTime.now().millisecondsSinceEpoch;
-          final bootstrap = AppUserProfile(
-            uid: user.uid,
-            username: username,
-            email: userEmail,
-            role: UserRole.admin,
-            active: true,
-            status: 'approved',
-            approvalNotified: true,
-          );
-          await rtdbPut(
-            '/vijaya_holding/users/${user.uid}.json',
-            {
-              ...bootstrap.toMap(),
-              'created_at': now,
-              'updated_at': now,
-              'created_by': username,
-              'updated_by': username,
-            },
-            timeout: const Duration(seconds: 8),
-          );
-          return bootstrap;
-        }
+      if (putResp.statusCode >= 200 && putResp.statusCode < 300) {
+        return pendingProfile;
       }
       return null;
     }
