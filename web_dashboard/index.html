@@ -322,8 +322,8 @@
             <button
               id="userRequestsNotifBtn"
               type="button"
-              onclick="switchMainTab('users')"
-              title="Pending User Signup Requests"
+              onclick="openUserRequestsNotifPanel()"
+              title="User Signup Requests"
               class="hidden relative p-2 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-xl transition-colors cursor-pointer"
             >
               <i data-lucide="user-plus" class="w-4 h-4"></i>
@@ -2754,10 +2754,10 @@
           </div>
           <div>
             <div class="flex items-center gap-2">
-              <h2 class="text-base font-bold text-slate-900 leading-tight">Notifications &amp; Admin Approvals</h2>
+              <h2 class="text-base font-bold text-slate-900 leading-tight">Admin Approval Requests</h2>
               <span id="approvalModalCountBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-600 text-white">0</span>
             </div>
-            <p class="text-xs text-amber-900/80 mt-0.5">Review pending user signup requests (assign role &amp; approve) and item approval requests.</p>
+            <p class="text-xs text-amber-900/80 mt-0.5">Click Edit Item to review comments, update details, and remove the approval flag.</p>
           </div>
         </div>
         <button
@@ -2780,6 +2780,60 @@
         <button
           type="button"
           onclick="closeApprovalModal()"
+          class="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- 4C. USER SIGNUP REQUESTS NOTIFICATION BAR (SLIDE-OVER PANEL - ADMIN ONLY) -->
+  <!-- ========================================================================= -->
+  <div id="userRequestsNotifModal" class="hidden fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs transition-opacity" onclick="if(event.target === this) closeUserRequestsNotifPanel()">
+    <div class="w-full max-w-md h-full bg-white shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden">
+      <!-- Notification Bar Header -->
+      <div class="px-4 py-4 sm:px-5 bg-blue-50/90 border-b border-blue-200 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0">
+            <i data-lucide="user-plus" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm sm:text-base font-bold text-slate-900 leading-tight">User Signup Requests</h2>
+              <span id="userRequestsModalCountBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-600 text-white">0</span>
+            </div>
+            <p class="text-[11px] text-slate-600 mt-0.5">Verify user details, select a role, and approve access.</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick="closeUserRequestsNotifPanel()"
+          class="p-2 text-slate-500 hover:text-slate-700 hover:bg-blue-100 rounded-xl transition-colors cursor-pointer"
+        >
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Notification Bar Body -->
+      <div id="userRequestsNotifList" class="overflow-y-auto p-4 space-y-3 flex-1 bg-slate-50/70">
+        <!-- Populated dynamically by renderUserRequestsNotifList() -->
+      </div>
+
+      <!-- Notification Bar Footer -->
+      <div class="px-4 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+        <button
+          type="button"
+          onclick="closeUserRequestsNotifPanel(); switchMainTab('users');"
+          class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors cursor-pointer"
+        >
+          <i data-lucide="users" class="w-3.5 h-3.5"></i>
+          <span>Manage All Users</span>
+        </button>
+        <button
+          type="button"
+          onclick="closeUserRequestsNotifPanel()"
           class="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
         >
           Close

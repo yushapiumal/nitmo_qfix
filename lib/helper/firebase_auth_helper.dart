@@ -468,12 +468,12 @@ class FirebaseAuthHelper {
         justApproved: justApproved,
       );
     } on FirebaseAuthException catch (e) {
-      String msg = 'Invalid email or password.';
+      String msg = 'Invalid email or password. Please check your credentials or sign up first.';
       switch (e.code) {
         case 'user-not-found':
         case 'wrong-password':
         case 'invalid-credential':
-          msg = 'Invalid email or password. Please check your credentials.';
+          msg = 'Invalid email or password. Please check your credentials or sign up first.';
           break;
         case 'invalid-email':
           msg = 'Please enter a valid email address.';
