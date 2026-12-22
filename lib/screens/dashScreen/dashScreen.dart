@@ -1006,7 +1006,11 @@ class _DashScreenState extends State<DashScreen> {
             Expanded(
               child: Text(
                 message,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.white),
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                  color: Colors.white,
+                ),
               ),
             ),
           ],
@@ -1015,7 +1019,9 @@ class _DashScreenState extends State<DashScreen> {
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.all(16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        duration: const Duration(seconds: 4),
+        showCloseIcon: true,
+        closeIconColor: Colors.white,
+        duration: Duration(seconds: isError ? 3 : 4),
       ),
     );
   }
@@ -1420,7 +1426,9 @@ class _DashScreenState extends State<DashScreen> {
       if (!txRes.success) {
         if (mounted) {
           _showFeedbackSnackBar(
-            txRes.errorMessage ?? "Could not update stock. Please try again.",
+            txRes.errorMessage ??
+                "Could not update stock. Please check your internet connection and try again.",
+            isError: true,
           );
         }
         return;
@@ -2577,8 +2585,17 @@ class _DashScreenState extends State<DashScreen> {
                                                   _badge("Tech: $technicianPrice",
                                                       Colors.indigo[50]!,
                                                       Colors.indigo[900]!),
-                                                if (sku.isNotEmpty)
-                                                  _badge("SKU: $sku",
+                                                if (((data['numeric_sku'] ?? '')
+                                                            .toString()
+                                                            .trim()
+                                                            .isNotEmpty
+                                                        ? (data['numeric_sku'] ?? '')
+                                                            .toString()
+                                                            .trim()
+                                                        : sku)
+                                                    .isNotEmpty)
+                                                  _badge(
+                                                      "SKU: ${(data['numeric_sku'] ?? '').toString().trim().isNotEmpty ? (data['numeric_sku'] ?? '').toString().trim() : sku}",
                                                       Colors.blue[50]!,
                                                       Colors.blue[900]!),
                                                 if (options.isNotEmpty)

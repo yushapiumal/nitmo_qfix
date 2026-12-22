@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "/home/akesh/Work/qfix_nitmo_new/linux"
+    "cmake.sourceDirectory": "/home/akesh/Work/qfix_nitmo_new/linux",
+    "liveServer.settings.port": 5501
 }

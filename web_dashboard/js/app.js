@@ -686,6 +686,7 @@ function applyFilters(resetPage = false) {
   if (currentSearchQuery) {
     result = result.filter((it) => {
       const name = String(it.item_name || '').toLowerCase();
+      const numericSku = String(it.numeric_sku || '').toLowerCase();
       const sku = String(it.sku || it.item_code || '').toLowerCase();
       const category = String(it.category || '').toLowerCase();
       const subCat = String(it.sub_category || '').toLowerCase();
@@ -696,6 +697,7 @@ function applyFilters(resetPage = false) {
       const price = String(it.price || it.itemRetailPrice || '').toLowerCase();
 
       return name.includes(currentSearchQuery) ||
+        numericSku.includes(currentSearchQuery) ||
         sku.includes(currentSearchQuery) ||
         category.includes(currentSearchQuery) ||
         subCat.includes(currentSearchQuery) ||
@@ -870,6 +872,14 @@ async function resolveFirestoreImage(uri) {
       const lbImg = document.getElementById('lightboxImage');
       if (lbImg && (lbImg.getAttribute('data-photo-url') === uri || lbImg.getAttribute('data-photo-url') === `rtdb://item_photos/${cleanKey}` || lbImg.getAttribute('data-photo-url') === `firestore://item_photos/${cleanKey}`)) {
         lbImg.src = src;
+        lbImg.classList.remove('hidden');
+        const lbLoader = document.getElementById('lightboxLoader');
+        if (lbLoader) lbLoader.classList.add('hidden');
+      }
+    } else {
+      const lbImg = document.getElementById('lightboxImage');
+      if (lbImg && (lbImg.getAttribute('data-photo-url') === uri || lbImg.getAttribute('data-photo-url') === `rtdb://item_photos/${cleanKey}` || lbImg.getAttribute('data-photo-url') === `firestore://item_photos/${cleanKey}`)) {
+        closeLightbox();
       }
     }
   } catch (e) {
@@ -1295,7 +1305,9 @@ function renderTableView(items) {
     const tr = document.createElement('tr');
     tr.className = isSelected
       ? "bg-indigo-50/70 hover:bg-indigo-100/70 transition-colors group cursor-pointer"
-      : "hover:bg-slate-50/80 transition-colors group cursor-pointer";
+      : isBulkCategoryMode
+        ? "hover:bg-slate-50/80 transition-colors group cursor-pointer"
+        : "hover:bg-slate-50/80 transition-colors group";
     tr.onclick = (e) => {
       if (e.target.closest('button') || e.target.closest('input[type="checkbox"]')) {
         return;
@@ -1304,11 +1316,10 @@ function renderTableView(items) {
         toggleBulkItemSelection(key, !selectedItemKeys.has(key));
         return;
       }
-      openDetailDrawer(it);
     };
 
     const name = it.item_name || 'Unnamed Item';
-    const sku = it.sku || it.item_code || '-';
+    const sku = it.numeric_sku || it.sku || it.item_code || '-';
     const model = it.model || '';
     const category = it.category || '-';
     const subCat = it.sub_category || '';
@@ -1337,10 +1348,11 @@ function renderTableView(items) {
 
     // Image thumbnail
     const photoSrc = formatPhotoSrc(photo);
+    const hasPhoto = Boolean(photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://'))));
     let imageHtml = '';
-    if (photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://')))) {
+    if (hasPhoto) {
       imageHtml = `
-        <div class="w-10 h-10 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 cursor-zoom-in relative flex items-center justify-center" onclick="event.stopPropagation(); if(!isBulkCategoryMode) openLightbox('${escapeHtml(key)}'); else toggleBulkItemSelection('${escapeHtml(key)}', !selectedItemKeys.has('${escapeHtml(key)}'));">
+        <div class="w-10 h-10 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 ${isBulkCategoryMode ? 'cursor-pointer' : 'cursor-zoom-in'} relative flex items-center justify-center" title="${isBulkCategoryMode ? 'Click to select item' : 'Click to enlarge image'}" onclick="event.stopPropagation(); if(!isBulkCategoryMode) openLightbox('${escapeHtml(key)}'); else toggleBulkItemSelection('${escapeHtml(key)}', !selectedItemKeys.has('${escapeHtml(key)}'));">
           <img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Thumbnail" class="w-full h-full object-cover ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');" />
           <div class="${photoSrc ? 'hidden' : ''} placeholder-avatar w-full h-full flex items-center justify-center text-slate-300 absolute inset-0"><i data-lucide="package" class="w-4 h-4"></i></div>
         </div>`;
@@ -1451,7 +1463,7 @@ function renderGridView(items) {
     }
 
     const name = it.item_name || 'Unnamed Item';
-    const sku = it.sku || it.item_code || '-';
+    const sku = it.numeric_sku || it.sku || it.item_code || '-';
     const model = it.model || '';
     const category = it.category || 'General';
     const qtyNum = getItemQtyNumber(it);
@@ -1491,22 +1503,27 @@ function renderGridView(items) {
         </span>`
       : '';
 
+    const hasPhoto = Boolean(photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://'))));
+
     card.innerHTML = `
       <div>
         <!-- Image Area -->
-        <div class="relative w-full h-36 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden mb-3 flex items-center justify-center cursor-pointer" onclick="if(!isBulkCategoryMode) openDetailDrawer('${escapeHtml(key)}')">
+        <div
+          class="relative w-full h-36 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden mb-3 flex items-center justify-center ${hasPhoto ? (isBulkCategoryMode ? 'cursor-pointer' : 'cursor-zoom-in') : ''}"
+          ${hasPhoto ? `title="${isBulkCategoryMode ? 'Click to select item' : 'Click to enlarge image'}" onclick="event.stopPropagation(); if(!isBulkCategoryMode) openLightbox('${escapeHtml(key)}'); else toggleBulkItemSelection('${escapeHtml(key)}', !selectedItemKeys.has('${escapeHtml(key)}'));"` : ''}
+        >
           ${gridCheckboxHtml}
-          ${photoSrc || (photo && (photo.startsWith('rtdb://') || photo.startsWith('firestore://'))) ? `<img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Product" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none';" /><div class="${photoSrc ? 'hidden' : ''} placeholder-avatar text-slate-300"><i data-lucide="package" class="w-10 h-10"></i></div>` : `<div class="text-slate-300"><i data-lucide="package" class="w-10 h-10"></i></div>`}
+          ${hasPhoto ? `<img src="${escapeHtml(photoSrc)}" data-photo-url="${escapeHtml(photo)}" alt="Product" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ${photoSrc ? '' : 'hidden'}" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.classList.remove('hidden');" /><div class="${photoSrc ? 'hidden' : ''} placeholder-avatar text-slate-300"><i data-lucide="package" class="w-10 h-10"></i></div>` : `<div class="text-slate-300"><i data-lucide="package" class="w-10 h-10"></i></div>`}
           <div class="absolute top-2 right-2">${badgeHtml}</div>
           <div class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-white/90 backdrop-blur-xs font-mono text-[10px] font-semibold text-slate-700 shadow-2xs">${escapeHtml(sku)}</div>
         </div>
 
         <!-- Titles -->
-        <div class="cursor-pointer" onclick="if(!isBulkCategoryMode) openDetailDrawer('${escapeHtml(key)}')">
+        <div>
           <span class="text-[10px] font-bold uppercase tracking-wider text-blue-600">${escapeHtml(category)}</span>
           <div class="flex items-center gap-1.5 mt-0.5">
             ${gridApprovalIconHtml}
-            <h3 class="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-1 leading-snug">${escapeHtml(name)}</h3>
+            <h3 class="text-sm font-bold text-slate-900 line-clamp-1 leading-snug">${escapeHtml(name)}</h3>
           </div>
           ${model ? `<p class="text-[11px] text-slate-400 mt-0.5">Model: ${escapeHtml(model)}</p>` : ''}
           ${location ? `<p class="text-[11px] text-slate-500 mt-1 flex items-center gap-1"><i data-lucide="map-pin" class="w-3 h-3 text-slate-400"></i> ${escapeHtml(location)}</p>` : ''}
@@ -1627,7 +1644,7 @@ async function applyBulkCategory() {
   const applyBtn = document.getElementById('bulkCategoryApplyBtn');
   const applyText = document.getElementById('bulkCategoryApplyText');
 
-  const newCategory = (catInput?.value || '').trim();
+  const newCategory = normalizeCategoryName(catInput?.value || '');
   const keys = Array.from(selectedItemKeys);
 
   if (keys.length === 0) {
@@ -1641,6 +1658,34 @@ async function applyBulkCategory() {
   }
 
   if (applyBtn) applyBtn.disabled = true;
+
+  // Identify items needing a new numeric SKU for this category
+  const itemByKey = new Map(allItems.map((it) => [it._key, it]));
+  const keysNeedingNewSku = [];
+  keys.forEach((key) => {
+    const it = itemByKey.get(key);
+    const origNum = String(it?.numeric_sku || '').trim();
+    const origCat = String(it?.category || '').trim();
+    if (shouldReallocateNumericSkuWeb(origNum, origCat, newCategory)) {
+      keysNeedingNewSku.push(key);
+    }
+  });
+
+  const allocatedByKey = new Map();
+  if (keysNeedingNewSku.length > 0) {
+    if (applyText) applyText.textContent = 'Generating SKUs...';
+    const batchSkus = await allocateNumericSkuBatchWeb(newCategory, keysNeedingNewSku.length);
+    if (!batchSkus || batchSkus.length !== keysNeedingNewSku.length) {
+      showToast('Could not generate new SKUs for this category. Check internet connection and try again.', 'error');
+      if (applyText) applyText.textContent = 'Apply';
+      if (applyBtn) applyBtn.disabled = false;
+      return;
+    }
+    keysNeedingNewSku.forEach((key, i) => {
+      allocatedByKey.set(key, batchSkus[i]);
+    });
+  }
+
   if (applyText) applyText.textContent = 'Saving...';
 
   const now = Date.now();
@@ -1649,6 +1694,13 @@ async function applyBulkCategory() {
 
   keys.forEach((key) => {
     multiUpdates[`${basePath}/${key}/category`] = newCategory;
+    const newSku = allocatedByKey.get(key);
+    if (newSku) {
+      multiUpdates[`${basePath}/${key}/numeric_sku`] = newSku;
+      multiUpdates[`${basePath}/${key}/sku`] = newSku;
+      multiUpdates[`${basePath}/${key}/item_code`] = newSku;
+      multiUpdates[`${basePath}/${key}/itemTag`] = newSku;
+    }
     multiUpdates[`${basePath}/${key}/updated_at`] = now;
     multiUpdates[`${basePath}/${key}/updated_by`] = 'admin';
   });
@@ -1658,6 +1710,13 @@ async function applyBulkCategory() {
   allItems.forEach((it) => {
     if (keySet.has(it._key)) {
       it.category = newCategory;
+      const newSku = allocatedByKey.get(it._key);
+      if (newSku) {
+        it.numeric_sku = newSku;
+        it.sku = newSku;
+        it.item_code = newSku;
+        it.itemTag = newSku;
+      }
       it.updated_at = now;
       it.updated_by = 'admin';
     }
@@ -1665,8 +1724,12 @@ async function applyBulkCategory() {
   safeCacheItems(allItems);
   populateCategoryDropdown();
 
+  const skuCountNote = allocatedByKey.size > 0
+    ? ` (${allocatedByKey.size} SKU${allocatedByKey.size === 1 ? '' : 's'} updated)`
+    : '';
+
   const finishSuccess = () => {
-    showToast(`Applied "${newCategory}" to ${keys.length} item${keys.length === 1 ? '' : 's'}!`, 'success');
+    showToast(`Applied "${newCategory}" to ${keys.length} item${keys.length === 1 ? '' : 's'}${skuCountNote}!`, 'success');
     if (applyText) applyText.textContent = 'Apply';
     toggleBulkCategoryMode(false);
     applyFilters();
@@ -1731,12 +1794,15 @@ function openAddModal() {
     note.className = "text-[11px] text-slate-400";
   }
 
-  // Leave SKU empty by default (optional; user can click Auto-Generate if needed)
+  // Leave SKU empty by default; auto-preview 7-digit Numeric SKU
   const skuInput = document.getElementById('addSku');
   if (skuInput) skuInput.value = '';
+  const numSkuInput = document.getElementById('addNumericSku');
+  if (numSkuInput) numSkuInput.value = '';
 
   // Ensure categories are loaded into datalist
   populateCategoryDropdown();
+  scheduleWebNumericSkuPreview();
 
   // Reset submit button state
   const btn = document.getElementById('addSubmitBtn');
@@ -1828,6 +1894,233 @@ async function handleAddImageUpload(e) {
   });
 }
 
+function normalizeCategoryName(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  let s = trimmed.toUpperCase();
+  s = s.replace(/\bA\s*\/\s*C\b/g, 'AC');
+  s = s.replace(/'S\b/g, 'S');
+  s = s.replace(/[.,;:'"!?`~]+/g, ' ');
+  s = s.replace(/\s*\/\s*/g, '/');
+  s = s.replace(/\s+/g, ' ').trim();
+  return s;
+}
+
+function rtdbCategoryKeyWeb(rawCategory) {
+  const norm = normalizeCategoryName(rawCategory);
+  if (!norm) return 'UNCATEGORIZED';
+  const safe = norm.replace(/[.#$\[\]\/]+/g, '_').replace(/\s+/g, ' ').trim();
+  return safe || 'UNCATEGORIZED';
+}
+
+function formatNumericSkuWeb(categoryCode, seq) {
+  return String(categoryCode || '000').trim().padStart(3, '0') + String(seq).padStart(4, '0');
+}
+
+function shouldReallocateNumericSkuWeb(existingNumericSku, originalCategory, newCategory) {
+  const existing = String(existingNumericSku || '').trim();
+  const newKey = rtdbCategoryKeyWeb(newCategory);
+  if (!existing) return true;
+  const oldKey = rtdbCategoryKeyWeb(originalCategory);
+  if (oldKey !== newKey) return true;
+  // Self-heal previously mismatched 000xxxx (UNCATEGORIZED) SKUs when item has a real category
+  if (existing.startsWith('000') && newKey !== 'UNCATEGORIZED') return true;
+  return false;
+}
+
+function shouldSyncPrimarySkuWeb(existingSku, oldNumericSku, categoryChanged) {
+  if (categoryChanged) return true;
+  const cleanSku = String(existingSku || '').trim();
+  if (!cleanSku) return true;
+  const cleanOldNum = String(oldNumericSku || '').trim();
+  if (cleanOldNum && cleanSku === cleanOldNum) return true;
+  if (/^\d{7}$/.test(cleanSku)) return true;
+  return false;
+}
+
+let webNumericSkuPreviewTimer = null;
+function scheduleWebNumericSkuPreview() {
+  clearTimeout(webNumericSkuPreviewTimer);
+  webNumericSkuPreviewTimer = setTimeout(async () => {
+    const catEl = document.getElementById('addCategory');
+    const outEl = document.getElementById('addNumericSku');
+    if (!catEl || !outEl || !firebaseDb) return;
+    const preview = await previewNextNumericSkuWeb(catEl.value);
+    if (preview) outEl.value = preview;
+  }, 300);
+}
+
+let editOriginalCategory = '';
+let editOriginalNumericSku = '';
+let webEditNumericSkuPreviewTimer = null;
+
+function setEditNumericSkuVisualState(mode, displayValue, hintText) {
+  const outEl = document.getElementById('editNumericSku');
+  const hintEl = document.getElementById('editNumericSkuHint');
+  if (!outEl) return;
+
+  outEl.value = displayValue;
+  if (mode === 'updating') {
+    outEl.className = 'w-full px-3 py-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg text-xs font-mono font-bold tracking-wider cursor-default';
+    if (hintEl) {
+      hintEl.textContent = hintText || 'SKU will update for the new category on Save';
+      hintEl.classList.remove('hidden');
+    }
+  } else {
+    outEl.className = 'w-full px-3 py-2 bg-teal-50 border border-teal-200 text-teal-900 rounded-lg text-xs font-mono font-bold tracking-wider cursor-default';
+    if (hintEl) {
+      hintEl.textContent = '';
+      hintEl.classList.add('hidden');
+    }
+  }
+}
+
+function scheduleWebEditNumericSkuPreview() {
+  clearTimeout(webEditNumericSkuPreviewTimer);
+  const catEl = document.getElementById('editCategory');
+  const outEl = document.getElementById('editNumericSku');
+  if (!catEl || !outEl) return;
+
+  const newCat = catEl.value;
+  const needsUpdate = shouldReallocateNumericSkuWeb(
+    editOriginalNumericSku,
+    editOriginalCategory,
+    newCat
+  );
+
+  if (!needsUpdate) {
+    setEditNumericSkuVisualState('locked', editOriginalNumericSku || '');
+    return;
+  }
+
+  if (editOriginalNumericSku) {
+    setEditNumericSkuVisualState(
+      'updating',
+      `${editOriginalNumericSku} → Calculating...`,
+      'SKU will update to match the new category on Save'
+    );
+  }
+
+  webEditNumericSkuPreviewTimer = setTimeout(async () => {
+    const preview = await previewNextNumericSkuWeb(catEl.value);
+    const stillNeedsUpdate = shouldReallocateNumericSkuWeb(
+      editOriginalNumericSku,
+      editOriginalCategory,
+      catEl.value
+    );
+    if (!stillNeedsUpdate) {
+      setEditNumericSkuVisualState('locked', editOriginalNumericSku || '');
+      return;
+    }
+    if (editOriginalNumericSku) {
+      setEditNumericSkuVisualState(
+        'updating',
+        preview ? `${editOriginalNumericSku} → ${preview}` : `${editOriginalNumericSku} → Auto on Save`,
+        'SKU will update to match the new category on Save'
+      );
+    } else if (preview) {
+      setEditNumericSkuVisualState(
+        'updating',
+        preview,
+        'New SKU will be assigned on Save'
+      );
+    }
+  }, 300);
+}
+
+async function previewNextNumericSkuWeb(rawCategory) {
+  if (!firebaseDb) return '';
+  try {
+    const ckey = rtdbCategoryKeyWeb(rawCategory);
+    const rootRef = firebaseDb.ref('vijaya_holding/category_codes');
+    const snap = await rootRef.child(ckey).once('value');
+    const val = snap.val();
+    if (val && typeof val === 'object' && val.code) {
+      const nextSeq = (parseInt(val.last_seq, 10) || 0) + 1;
+      return formatNumericSkuWeb(val.code, nextSeq);
+    }
+    if (ckey === 'UNCATEGORIZED') return formatNumericSkuWeb('000', 1);
+    const metaSnap = await rootRef.child('_meta/last_category_code').once('value');
+    const lastCat = parseInt(metaSnap.val(), 10) || 0;
+    return formatNumericSkuWeb(String(lastCat + 1), 1);
+  } catch (e) {
+    return '';
+  }
+}
+
+async function allocateNumericSkuBatchWeb(rawCategory, count) {
+  const safeCount = Math.max(1, parseInt(count, 10) || 1);
+  if (!firebaseDb) return [];
+  const normName = normalizeCategoryName(rawCategory);
+  const ckey = rtdbCategoryKeyWeb(normName);
+  const displayName = normName || 'UNCATEGORIZED';
+  try {
+    const rootRef = firebaseDb.ref('vijaya_holding/category_codes');
+    let allocatedList = [];
+    const tx = await rootRef.transaction((current) => {
+      const root = current && typeof current === 'object' ? { ...current } : {};
+      const meta = root._meta && typeof root._meta === 'object' ? { ...root._meta } : {};
+      let lastCategoryCode = parseInt(meta.last_category_code, 10) || 0;
+      Object.keys(root).forEach((k) => {
+        if (k !== '_meta' && root[k] && typeof root[k] === 'object') {
+          const ec = parseInt(root[k].code, 10) || 0;
+          if (ec > lastCategoryCode) lastCategoryCode = ec;
+        }
+      });
+
+      let catCode = '';
+      let startSeq = 1;
+      if (root[ckey] && typeof root[ckey] === 'object') {
+        const entry = { ...root[ckey] };
+        catCode = String(entry.code || '').trim();
+        if (!catCode) {
+          if (ckey === 'UNCATEGORIZED') {
+            catCode = '000';
+          } else {
+            lastCategoryCode += 1;
+            catCode = String(lastCategoryCode).padStart(3, '0');
+          }
+        }
+        startSeq = (parseInt(entry.last_seq, 10) || 0) + 1;
+        entry.code = catCode.padStart(3, '0');
+        entry.name = entry.name || displayName;
+        entry.last_seq = startSeq + safeCount - 1;
+        root[ckey] = entry;
+      } else {
+        if (ckey === 'UNCATEGORIZED') {
+          catCode = '000';
+        } else {
+          lastCategoryCode += 1;
+          catCode = String(lastCategoryCode).padStart(3, '0');
+        }
+        startSeq = 1;
+        root[ckey] = {
+          code: catCode,
+          name: displayName,
+          last_seq: startSeq + safeCount - 1,
+        };
+      }
+
+      meta.last_category_code = lastCategoryCode;
+      root._meta = meta;
+      allocatedList = [];
+      for (let i = 0; i < safeCount; i++) {
+        allocatedList.push(formatNumericSkuWeb(catCode, startSeq + i));
+      }
+      return root;
+    });
+    return tx && tx.committed ? allocatedList : [];
+  } catch (e) {
+    console.warn('allocateNumericSkuBatchWeb error:', e);
+    return [];
+  }
+}
+
+async function allocateNextNumericSkuWeb(rawCategory) {
+  const batch = await allocateNumericSkuBatchWeb(rawCategory, 1);
+  return batch.length > 0 ? batch[0] : '';
+}
+
 async function saveNewItem(e) {
   e.preventDefault();
 
@@ -1890,7 +2183,10 @@ async function saveNewItem(e) {
   const workInVal = document.getElementById('addWorkInPrice').value.trim();
   const priorityVal = document.getElementById('addPriorityPrice').value.trim();
   const techVal = document.getElementById('addTechnicianPrice').value.trim();
-  const categoryVal = document.getElementById('addCategory').value.trim() || 'General';
+  const categoryVal = normalizeCategoryName(document.getElementById('addCategory').value) || 'GENERAL';
+  const numericSkuVal = await allocateNextNumericSkuWeb(categoryVal);
+  const addNumInput = document.getElementById('addNumericSku');
+  if (addNumInput && numericSkuVal) addNumInput.value = numericSkuVal;
   const subCategoryVal = document.getElementById('addSubCategory').value.trim();
   const modelVal = document.getElementById('addModel').value.trim();
   const locationVal = document.getElementById('addLocation').value.trim();
@@ -1898,6 +2194,7 @@ async function saveNewItem(e) {
   const optionsVal = document.getElementById('addOptions').value.trim();
   const descVal = document.getElementById('addDescription').value.trim();
   const timestamp = Date.now();
+  const finalNewSku = numericSkuVal || sku;
 
   const newItemPayload = {
     _key: newKey,
@@ -1905,9 +2202,10 @@ async function saveNewItem(e) {
     _id: newKey,
     item_name: itemName,
     itemName: itemName,
-    sku: sku,
-    item_code: sku,
-    itemTag: sku,
+    sku: finalNewSku,
+    item_code: finalNewSku,
+    itemTag: finalNewSku,
+    ...(numericSkuVal ? { numeric_sku: numericSkuVal } : {}),
     category: categoryVal,
     sub_category: subCategoryVal,
     model: modelVal,
@@ -2031,7 +2329,7 @@ function populateQuickPriceModal(key) {
 
   activeQuickPriceKey = key;
   document.getElementById('qpItemKey').value = key;
-  document.getElementById('qpItemSku').textContent = item.sku || item.item_code || 'No SKU';
+  document.getElementById('qpItemSku').textContent = item.numeric_sku || item.sku || item.item_code || 'No SKU';
   document.getElementById('qpItemName').textContent = item.item_name || 'Unnamed Item';
   document.getElementById('qpItemCategory').textContent = item.category || 'General';
 
@@ -2202,6 +2500,9 @@ function openEditModal(key) {
   document.getElementById('editItemKey').value = key;
   document.getElementById('editItemName').value = item.item_name || '';
   document.getElementById('editSku').value = item.sku || item.item_code || '';
+  editOriginalCategory = String(item.category || '').trim();
+  editOriginalNumericSku = String(item.numeric_sku || '').trim();
+  setEditNumericSkuVisualState('locked', editOriginalNumericSku);
   document.getElementById('editCategory').value = item.category || '';
   document.getElementById('editSubCategory').value = item.sub_category || '';
   document.getElementById('editModel').value = item.model || '';
@@ -2215,6 +2516,10 @@ function openEditModal(key) {
   document.getElementById('editOptions').value = item.options || item.item_options || item.option_1 || '';
   document.getElementById('editDescription').value = item.description || '';
   document.getElementById('editPhotoUrl').value = item.photo_url || '';
+
+  if (shouldReallocateNumericSkuWeb(editOriginalNumericSku, editOriginalCategory, item.category || '')) {
+    scheduleWebEditNumericSkuPreview();
+  }
 
   previewPhotoInput(item.photo_url || '');
   const note = document.getElementById('imageSizeNote');
@@ -2484,13 +2789,54 @@ async function saveItemEdit(e) {
     }
   }
 
+  const idx = allItems.findIndex((it) => it._key === key);
+  const existingItemObj = idx !== -1 ? allItems[idx] : null;
+  const origCat = String(existingItemObj?.category ?? editOriginalCategory ?? '').trim();
+  const origNumericSku = String(existingItemObj?.numeric_sku ?? editOriginalNumericSku ?? '').trim();
+
+  const cleanEditCat = normalizeCategoryName(document.getElementById('editCategory').value);
+  const categoryChanged = rtdbCategoryKeyWeb(origCat) !== rtdbCategoryKeyWeb(cleanEditCat);
+  const needsNewNumericSku = shouldReallocateNumericSkuWeb(origNumericSku, origCat, cleanEditCat);
+
+  let editNumericSku = origNumericSku;
+  let skuReallocated = false;
+  if (needsNewNumericSku) {
+    saveText.textContent = "Generating SKU...";
+    const allocated = await allocateNextNumericSkuWeb(cleanEditCat);
+    if (allocated) {
+      editNumericSku = allocated;
+      skuReallocated = Boolean(origNumericSku && allocated !== origNumericSku);
+      setEditNumericSkuVisualState('locked', editNumericSku);
+    } else if (
+      categoryChanged ||
+      (origNumericSku.startsWith('000') && rtdbCategoryKeyWeb(cleanEditCat) !== 'UNCATEGORIZED')
+    ) {
+      showToast("Could not generate new SKU for this category. Check internet connection and try again.", "error");
+      saveBtn.disabled = false;
+      saveText.textContent = "Save Changes";
+      return;
+    }
+  }
+
+  const existingSkuInput = document.getElementById('editSku').value.trim();
+  const syncPrimarySku =
+    skuReallocated ||
+    shouldSyncPrimarySkuWeb(existingSkuInput, origNumericSku, categoryChanged);
+  const finalEditSku = syncPrimarySku && editNumericSku
+    ? editNumericSku
+    : (existingSkuInput || editNumericSku);
+  if (syncPrimarySku && editNumericSku) {
+    document.getElementById('editSku').value = editNumericSku;
+  }
+
   const updatedPayload = {
     item_name: document.getElementById('editItemName').value.trim(),
     itemName: document.getElementById('editItemName').value.trim(),
-    sku: document.getElementById('editSku').value.trim(),
-    item_code: document.getElementById('editSku').value.trim(),
-    itemTag: document.getElementById('editSku').value.trim(),
-    category: document.getElementById('editCategory').value.trim(),
+    sku: finalEditSku,
+    item_code: finalEditSku,
+    itemTag: finalEditSku,
+    ...(editNumericSku ? { numeric_sku: editNumericSku } : {}),
+    category: cleanEditCat,
     sub_category: document.getElementById('editSubCategory').value.trim(),
     model: document.getElementById('editModel').value.trim(),
     itemModel: document.getElementById('editModel').value.trim(),
@@ -2514,12 +2860,15 @@ async function saveItemEdit(e) {
   };
 
   // 1. Update in local array immediately
-  const idx = allItems.findIndex((it) => it._key === key);
   if (idx !== -1) {
     allItems[idx] = { ...allItems[idx], ...updatedPayload };
     safeCacheItems(allItems);
   }
   applyFilters();
+
+  const successMsg = skuReallocated
+    ? `Item updated! SKU: ${origNumericSku} → ${editNumericSku}`
+    : (editNumericSku ? `Item updated successfully! (SKU: ${editNumericSku})` : "Item updated successfully!");
 
   // 2. Sync to Firebase RTDB at active path + '/' + key
   const targetPath = `${window.currentDbPath || 'vijaya_holding/items'}/${key}`;
@@ -2532,7 +2881,7 @@ async function saveItemEdit(e) {
         body: JSON.stringify(updatedPayload)
       });
       if (res.ok) {
-        showToast("Item updated successfully!", "success");
+        showToast(successMsg, "success");
         closeEditModal();
       } else {
         throw new Error(`HTTP ${res.status}`);
@@ -2549,7 +2898,7 @@ async function saveItemEdit(e) {
   if (firebaseDb) {
     firebaseDb.ref(targetPath).update(updatedPayload)
       .then(() => {
-        showToast("Item updated successfully!", "success");
+        showToast(successMsg, "success");
         closeEditModal();
         saveBtn.disabled = false;
         saveText.textContent = "Save Changes";
@@ -2603,7 +2952,7 @@ function openDetailDrawer(itemOrKey) {
 
   activeDrawerItem = item;
   document.getElementById('drawerItemName').textContent = item.item_name || 'Item Details';
-  document.getElementById('drawerSku').textContent = item.sku || item.item_code || '-';
+  document.getElementById('drawerSku').textContent = item.numeric_sku || item.sku || item.item_code || '-';
   document.getElementById('drawerQty').textContent = `${item.quantity || item.itemQuantity || 0} ${item.uom || ''}`;
   document.getElementById('drawerPrice').textContent = `Rs. ${item.price || item.itemRetailPrice || 0}`;
   document.getElementById('drawerWorkInPrice').textContent = item.work_in_price ? `Rs. ${item.work_in_price}` : '-';
@@ -2658,20 +3007,35 @@ function closeDetailDrawer() {
 // LIGHTBOX
 // --------------------------------------------------------------------------
 function openLightbox(urlOrKey) {
-  if (!urlOrKey) return;
-  let url = urlOrKey;
-  if (urlOrKey.length < 100) {
-    const item = allItems.find((x) => x._key === urlOrKey);
-    if (item && item.photo_url) url = item.photo_url;
+  if (!urlOrKey || typeof urlOrKey !== 'string') return;
+  let url = urlOrKey.trim();
+  const isDirectSource =
+    url.startsWith('http://') ||
+    url.startsWith('https://') ||
+    url.startsWith('data:image/') ||
+    url.startsWith('rtdb://') ||
+    url.startsWith('firestore://');
+
+  if (!isDirectSource && url.length < 100) {
+    const item = allItems.find((x) => x._key === url);
+    if (!item || !item.photo_url) return;
+    url = item.photo_url;
   }
+  if (!url) return;
+
   const lbImg = document.getElementById('lightboxImage');
-  lbImg.setAttribute('data-photo-url', url || '');
+  const lbLoader = document.getElementById('lightboxLoader');
+  lbImg.setAttribute('data-photo-url', url);
   const photoSrc = formatPhotoSrc(url);
   if (photoSrc) {
     lbImg.src = photoSrc;
+    lbImg.classList.remove('hidden');
+    if (lbLoader) lbLoader.classList.add('hidden');
   } else {
-    if (!url || !url.startsWith('firestore://')) return;
+    if (!url.startsWith('firestore://') && !url.startsWith('rtdb://')) return;
     lbImg.src = '';
+    lbImg.classList.add('hidden');
+    if (lbLoader) lbLoader.classList.remove('hidden');
   }
   document.getElementById('lightboxModal').classList.remove('hidden');
   lucide.createIcons();
@@ -2679,6 +3043,12 @@ function openLightbox(urlOrKey) {
 
 function closeLightbox() {
   document.getElementById('lightboxModal').classList.add('hidden');
+  const lbImg = document.getElementById('lightboxImage');
+  if (lbImg) {
+    lbImg.removeAttribute('data-photo-url');
+  }
+  const lbLoader = document.getElementById('lightboxLoader');
+  if (lbLoader) lbLoader.classList.add('hidden');
 }
 
 // --------------------------------------------------------------------------
@@ -2692,7 +3062,7 @@ function exportCSV() {
 
   const headers = ["SKU", "Item Name", "Category", "Sub Category", "Model", "Quantity", "UOM", "Retail Price", "Work-In Price", "Priority Price", "Technician Price", "Location", "Options", "Description"];
   const rows = filteredItems.map((it) => [
-    `"${(it.sku || it.item_code || '').replace(/"/g, '""')}"`,
+    `"${(it.numeric_sku || it.sku || it.item_code || '').replace(/"/g, '""')}"`,
     `"${(it.item_name || '').replace(/"/g, '""')}"`,
     `"${(it.category || '').replace(/"/g, '""')}"`,
     `"${(it.sub_category || '').replace(/"/g, '""')}"`,
@@ -2725,30 +3095,42 @@ function exportCSV() {
 function showToast(message, type = 'info') {
   const container = document.getElementById('toastContainer');
   const toast = document.createElement('div');
-  toast.className = "toast-animate flex items-center gap-2.5 px-4 py-2.5 rounded-xl shadow-lg border text-xs font-medium pointer-events-auto bg-white text-slate-800";
+  const isError = type === 'error';
+  toast.className = isError
+    ? "toast-animate flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border border-red-300 text-xs font-semibold pointer-events-auto bg-red-50 text-red-900 max-w-md"
+    : "toast-animate flex items-center gap-2.5 px-4 py-2.5 rounded-xl shadow-lg border text-xs font-medium pointer-events-auto bg-white text-slate-800 max-w-md";
+
+  const closeBtnHtml = `<button type="button" class="ml-1 p-0.5 rounded-md opacity-70 hover:opacity-100 transition-opacity cursor-pointer shrink-0" aria-label="Dismiss"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>`;
 
   let icon = 'info';
   if (type === 'success') {
     toast.classList.add('border-emerald-200');
     icon = 'check-circle';
-    toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 text-emerald-600"></i><span>${escapeHtml(message)}</span>`;
-  } else if (type === 'error') {
-    toast.classList.add('border-red-200');
+    toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 text-emerald-600 shrink-0"></i><span class="flex-1">${escapeHtml(message)}</span>${closeBtnHtml}`;
+  } else if (isError) {
     icon = 'alert-triangle';
-    toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 text-red-600"></i><span>${escapeHtml(message)}</span>`;
+    toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 text-red-600 shrink-0"></i><span class="flex-1">${escapeHtml(message)}</span>${closeBtnHtml}`;
   } else {
     toast.classList.add('border-blue-200');
-    toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 text-blue-600"></i><span>${escapeHtml(message)}</span>`;
+    toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 text-blue-600 shrink-0"></i><span class="flex-1">${escapeHtml(message)}</span>${closeBtnHtml}`;
   }
+
+  let removed = false;
+  const dismissToast = () => {
+    if (removed) return;
+    removed = true;
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.3s ease';
+    setTimeout(() => toast.remove(), 300);
+  };
+
+  const closeBtn = toast.querySelector('button');
+  if (closeBtn) closeBtn.addEventListener('click', dismissToast);
 
   container.appendChild(toast);
   lucide.createIcons();
 
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transition = 'opacity 0.3s ease';
-    setTimeout(() => toast.remove(), 300);
-  }, 3500);
+  setTimeout(dismissToast, isError ? 3000 : 3500);
 }
 
 // --------------------------------------------------------------------------
@@ -3065,11 +3447,13 @@ function renderQtUpdateItems() {
   let items = [...allItems];
   items = items.filter(it => {
     const name = String(it.item_name || '').toLowerCase();
+    const numericSku = String(it.numeric_sku || '').toLowerCase();
     const sku = String(it.sku || it.item_code || '').toLowerCase();
     const category = String(it.category || '').toLowerCase();
     const model = String(it.model || '').toLowerCase();
     const loc = String(it.location || '').toLowerCase();
     return name.includes(qtSearchQuery) ||
+           numericSku.includes(qtSearchQuery) ||
            sku.includes(qtSearchQuery) ||
            category.includes(qtSearchQuery) ||
            model.includes(qtSearchQuery) ||
@@ -3097,7 +3481,7 @@ function renderQtUpdateItems() {
 
   container.innerHTML = displayItems.map(item => {
     const key = (item._key || item.timestamp || '').toString();
-    const sku = item.sku || item.item_code || 'NO-SKU';
+    const sku = item.numeric_sku || item.sku || item.item_code || 'NO-SKU';
     const name = item.item_name || 'Unnamed Item';
     const currentQty = getItemQtyNumber(item);
     const currentLoc = item.location || 'Not Specified';
@@ -4143,7 +4527,7 @@ function openDeleteModal(itemKey) {
   const nameEl = document.getElementById('deleteModalName');
   const catEl = document.getElementById('deleteModalCategory');
 
-  if (skuEl) skuEl.textContent = item.sku || item.item_code || '-';
+  if (skuEl) skuEl.textContent = item.numeric_sku || item.sku || item.item_code || '-';
   if (nameEl) nameEl.textContent = item.item_name || 'Unnamed Item';
   if (catEl) catEl.textContent = item.category || 'General';
 
@@ -4473,7 +4857,7 @@ function renderApprovalModalList() {
   listEl.innerHTML = pending.map((it) => {
     const key = it._key || '';
     const name = it.item_name || 'Unnamed Item';
-    const sku = it.sku || it.item_code || '-';
+    const sku = it.numeric_sku || it.sku || it.item_code || '-';
     const category = it.category || '';
     const model = it.model || '';
     const qtyNum = getItemQtyNumber(it);

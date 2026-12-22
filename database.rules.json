@@ -5,11 +5,15 @@
     "vijaya_holding": {
       "items": {
         ".read": "auth != null",
-        ".indexOn": ["timestamp", "created_at", "item_name", "sku"],
+        ".indexOn": ["timestamp", "created_at", "item_name", "sku", "numeric_sku"],
         "$itemId": {
           ".write": "auth != null",
           ".validate": "!newData.exists() || newData.hasChildren()"
         }
+      },
+      "category_codes": {
+        ".read": "auth != null",
+        ".write": "auth != null"
       },
       "stock_logs": {
         ".read": "auth != null",
@@ -48,7 +52,7 @@
     "wijaya_holding": {
       "items": {
         ".read": "auth != null",
-        ".indexOn": ["timestamp", "created_at", "item_name", "sku"],
+        ".indexOn": ["timestamp", "created_at", "item_name", "sku", "numeric_sku"],
         "$itemId": {
           ".write": "auth != null",
           ".validate": "!newData.exists() || newData.hasChildren()"

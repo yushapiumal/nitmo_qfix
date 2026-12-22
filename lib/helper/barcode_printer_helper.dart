@@ -10,6 +10,7 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:qfix_nitmo_new/helper/sku_generator_helper.dart';
+import 'package:qfix_nitmo_new/helper/numeric_sku_helper.dart';
 
 enum PrintConnectionMode {
   bluetooth,
@@ -151,8 +152,16 @@ class BarcodePrinterHelper {
     return count.clamp(0, 9999);
   }
 
-  /// Extracts the barcode string (strictly SKU / Item Code, NEVER raw DB keys like -P6Jf...).
+  /// Extracts the barcode string, preferring the short unique `numeric_sku`
+  /// for thicker, faster-scanning labels, and falling back to `sku` / `item_code`.
   static String extractBarcodeValue(Map data) {
+    final numericSku = (data['numeric_sku'] ?? '').toString().trim();
+    if (numericSku.isNotEmpty &&
+        !numericSku.startsWith('-') &&
+        RegExp(r'^[\x20-\x7E]+$').hasMatch(numericSku)) {
+      return numericSku;
+    }
+
     final sku = (data['sku'] ?? data['item_code'] ?? data['code'] ?? '').toString().trim();
     if (sku.isNotEmpty && !sku.startsWith('-') && RegExp(r'^[\x20-\x7E]+$').hasMatch(sku)) {
       return sku;
@@ -175,6 +184,26 @@ class BarcodePrinterHelper {
     required Map data,
     String? itemKey,
   }) async {
+    final String category = (data['category'] ?? '').toString().trim();
+    final String resolvedKey =
+        (itemKey ?? data['_key'] ?? '').toString().trim();
+
+    // If this item doesn't have a numeric_sku yet, try allocating one safely now
+    if ((data['numeric_sku'] ?? '').toString().trim().isEmpty &&
+        resolvedKey.isNotEmpty) {
+      final allocated = await NumericSkuHelper.ensureNumericSkuForItem(
+        itemKey: resolvedKey,
+        category: category,
+      );
+      if (allocated != null && allocated.isNotEmpty) {
+        try {
+          data['numeric_sku'] = allocated;
+        } catch (_) {}
+      }
+    }
+
+    if (!context.mounted) return;
+
     final int initialCount = extractItemCount(data);
     final String barcodeValue = extractBarcodeValue(data);
     final String itemName = (data['item_name'] ?? data['name'] ?? 'Item').toString().trim();
@@ -186,7 +215,6 @@ class BarcodePrinterHelper {
         .toString()
         .trim();
     final String model = (data['model'] ?? '').toString().trim();
-    final String category = (data['category'] ?? '').toString().trim();
     final String location = (data['location'] ?? '').toString().trim();
 
     await showModalBottomSheet(
@@ -210,6 +238,14 @@ class BarcodePrinterHelper {
   /// Accurate module count for Code 128 Auto (TSPL "128")
   static int getCode128Modules(String value) {
     if (value.isEmpty) return 37;
+    if (RegExp(r'^\d+$').hasMatch(value)) {
+      if (value.length >= 4) {
+        final int pairs = value.length ~/ 2;
+        final bool hasOddDigit = value.length.isOdd;
+        // Start C (11) + pairs*11 + (Code B switch 11 + odd digit 11 if odd) + checksum (11) + stop (13)
+        return 35 + (pairs * 11) + (hasOddDigit ? 22 : 0);
+      }
+    }
     int symbols = 0;
     int i = 0;
     while (i < value.length) {
@@ -330,7 +366,9 @@ class BarcodePrinterHelper {
     // Barcode dimensions
     final int code128Modules = getCode128Modules(barcodeValue);
     final int maxBarcodePrintableWidth = totalWidthDots - 24;
-    final int narrow = (code128Modules * 2 <= maxBarcodePrintableWidth) ? 2 : 1;
+    final int narrow = (code128Modules * 3 <= maxBarcodePrintableWidth)
+        ? 3
+        : (code128Modules * 2 <= maxBarcodePrintableWidth ? 2 : 1);
     final int wide = narrow;
     final int actualBarcodeWidth = code128Modules * narrow;
     final int barcodeX = (centerX - (actualBarcodeWidth ~/ 2)).clamp(6, totalWidthDots - actualBarcodeWidth - 6);

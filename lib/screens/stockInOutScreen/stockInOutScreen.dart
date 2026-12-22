@@ -38,6 +38,11 @@ class _StockInOutScreenState extends State<StockInOutScreen>
   late TabController _tabController;
   late StockMoveMode _defaultSheetMode;
   bool _didInitRouteArgs = false;
+  Map<String, dynamic>? _initialTargetItem;
+  String? _initialTargetItemKey;
+  bool _autoOpenInitialSheet = false;
+  bool _didTriggerInitialSheet = false;
+  String? _redirectNotice;
 
   // Inventory items (cached + synced)
   List<Map<String, dynamic>> _allItems = [];
@@ -127,6 +132,153 @@ class _StockInOutScreenState extends State<StockInOutScreen>
       } else if (upper == 'IN' || upper == 'STOCK_IN') {
         _defaultSheetMode = StockMoveMode.stockIn;
       }
+    } else if (args is Map) {
+      final modeArg = args['mode'];
+      if (modeArg is StockMoveMode) {
+        _defaultSheetMode = modeArg;
+      } else if (modeArg is String) {
+        final upper = modeArg.toUpperCase();
+        if (upper == 'OUT' || upper == 'STOCK_OUT') {
+          _defaultSheetMode = StockMoveMode.stockOut;
+        } else if (upper == 'IN' || upper == 'STOCK_IN') {
+          _defaultSheetMode = StockMoveMode.stockIn;
+        }
+      }
+
+      final rawItem = args['item'];
+      if (rawItem is Map) {
+        _initialTargetItem = Map<String, dynamic>.from(rawItem);
+      }
+      final rawKey = args['itemKey']?.toString().trim() ?? '';
+      if (rawKey.isNotEmpty) {
+        _initialTargetItemKey = rawKey;
+      } else if (_initialTargetItem != null) {
+        final resolved = _resolveItemKey(_initialTargetItem!);
+        if (resolved.isNotEmpty) _initialTargetItemKey = resolved;
+      }
+
+      _autoOpenInitialSheet = args['autoOpenSheet'] == true;
+      final noticeArg = args['redirectNotice']?.toString().trim() ?? '';
+      if (noticeArg.isNotEmpty) {
+        _redirectNotice = noticeArg;
+      }
+
+      String initialQuery = args['searchQuery']?.toString().trim() ?? '';
+      if (initialQuery.isEmpty && _initialTargetItem != null) {
+        final numericSku =
+            (_initialTargetItem!['numeric_sku'] ?? '').toString().trim();
+        final sku = numericSku.isNotEmpty
+            ? numericSku
+            : (_initialTargetItem!['sku'] ??
+                    _initialTargetItem!['item_code'] ??
+                    '')
+                .toString()
+                .trim();
+        final name = (_initialTargetItem!['item_name'] ??
+                _initialTargetItem!['itemName'] ??
+                _initialTargetItem!['name'] ??
+                '')
+            .toString()
+            .trim();
+        initialQuery = sku.isNotEmpty ? sku : name;
+      }
+
+      if (initialQuery.isNotEmpty) {
+        _searchController.text = initialQuery;
+        _typingQuery = initialQuery;
+        _submittedQuery = initialQuery;
+      }
+      if (_initialTargetItem != null && _searchResults.isEmpty) {
+        _searchResults = [_initialTargetItem!];
+      }
+
+      if (!_isLoadingItems || _allItems.isNotEmpty) {
+        _tryApplyInitialItem();
+      }
+    }
+  }
+
+  void _showErrorSnackBar(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(Icons.error_outline, color: Colors.white, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: Colors.red.shade700,
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        showCloseIcon: true,
+        closeIconColor: Colors.white,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  void _tryApplyInitialItem() {
+    if (!mounted) return;
+    if (_initialTargetItem == null &&
+        (_initialTargetItemKey == null || _initialTargetItemKey!.isEmpty)) {
+      return;
+    }
+
+    Map<String, dynamic>? targetItem;
+    if (_initialTargetItemKey != null && _initialTargetItemKey!.isNotEmpty) {
+      final idx = _allItems
+          .indexWhere((it) => _resolveItemKey(it) == _initialTargetItemKey);
+      if (idx != -1) {
+        targetItem = _allItems[idx];
+      }
+    }
+    targetItem ??= _initialTargetItem;
+
+    if (targetItem != null && _submittedQuery.isNotEmpty) {
+      final List<Map<String, dynamic>> nextResults;
+      if (_allItems.isNotEmpty) {
+        final res = _searchIndex.search(
+          _submittedQuery,
+          allowTypoCorrection: true,
+          prioritizeKey: _initialTargetItemKey,
+          maxResults: 60,
+        );
+        nextResults = List<Map<String, dynamic>>.from(res.items);
+        final tKey = _resolveItemKey(targetItem);
+        if (tKey.isNotEmpty &&
+            !nextResults.any((it) => _resolveItemKey(it) == tKey)) {
+          nextResults.insert(0, targetItem);
+        }
+      } else {
+        nextResults = [targetItem];
+      }
+      setState(() {
+        _searchResults = nextResults;
+        _showSuggestions = false;
+      });
+    }
+
+    if (_autoOpenInitialSheet && !_didTriggerInitialSheet && targetItem != null) {
+      _didTriggerInitialSheet = true;
+      final itemToOpen = targetItem;
+      final noticeToShow = _redirectNotice;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _openItemStockBottomSheet(itemToOpen, infoNotice: noticeToShow);
+      });
     }
   }
 
@@ -150,11 +302,13 @@ class _StockInOutScreenState extends State<StockInOutScreen>
           _isLoadingItems = false;
           _rebuildSearchIndex();
         });
+        _tryApplyInitialItem();
       }
     }
 
     if (forceRemote || _allItems.isEmpty) {
       await _syncItemsFromFirebase(showToast: forceRemote);
+      _tryApplyInitialItem();
     }
   }
 
@@ -211,10 +365,8 @@ class _StockInOutScreenState extends State<StockInOutScreen>
       }
     } catch (_) {
       if (showToast) {
-        Fluttertoast.showToast(
-          msg: 'Sync failed. Using cached items.',
-          backgroundColor: Colors.orange.shade800,
-          textColor: Colors.white,
+        _showErrorSnackBar(
+          'Could not sync latest items from server. Showing cached data.',
         );
       }
     } finally {
@@ -391,30 +543,34 @@ class _StockInOutScreenState extends State<StockInOutScreen>
     final lower = code.toLowerCase();
 
     for (final item in _allItems) {
+      final numericSku =
+          (item['numeric_sku'] ?? '').toString().trim().toLowerCase();
       final sku = (item['sku'] ?? '').toString().trim().toLowerCase();
       final itemCode = (item['item_code'] ?? '').toString().trim().toLowerCase();
       final key = _resolveItemKey(item).toLowerCase();
-      if (sku == lower || itemCode == lower || key == lower) {
+      if (numericSku == lower || sku == lower || itemCode == lower || key == lower) {
         return item;
       }
     }
 
-    try {
-      final snap = await FirebaseDatabase.instance
-          .ref('vijaya_holding/items')
-          .orderByChild('sku')
-          .equalTo(code)
-          .once();
-      final val = snap.snapshot.value;
-      if (val is Map && val.isNotEmpty) {
-        final firstEntry = val.entries.first;
-        if (firstEntry.value is Map) {
-          final item = Map<String, dynamic>.from(firstEntry.value as Map);
-          item['_key'] = firstEntry.key.toString();
-          return item;
+    for (final field in const ['numeric_sku', 'sku']) {
+      try {
+        final snap = await FirebaseDatabase.instance
+            .ref('vijaya_holding/items')
+            .orderByChild(field)
+            .equalTo(code)
+            .once();
+        final val = snap.snapshot.value;
+        if (val is Map && val.isNotEmpty) {
+          final firstEntry = val.entries.first;
+          if (firstEntry.value is Map) {
+            final item = Map<String, dynamic>.from(firstEntry.value as Map);
+            item['_key'] = firstEntry.key.toString();
+            return item;
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     return null;
   }
@@ -436,10 +592,8 @@ class _StockInOutScreenState extends State<StockInOutScreen>
       HapticFeedback.mediumImpact();
       await _openItemStockBottomSheet(found);
     } else {
-      Fluttertoast.showToast(
-        msg: 'No item found for "$scannedCode"',
-        backgroundColor: Colors.red.shade700,
-        textColor: Colors.white,
+      _showErrorSnackBar(
+        'No item found for "$scannedCode". Please check the barcode or SKU and try again.',
       );
     }
   }
@@ -449,17 +603,24 @@ class _StockInOutScreenState extends State<StockInOutScreen>
   /// - Optional Reason
   /// - Stock IN / Stock OUT toggle at the bottom of the sheet
   /// - Proceeds to Confirmation Dialog before saving
-  Future<void> _openItemStockBottomSheet(Map<String, dynamic> item) async {
+  Future<void> _openItemStockBottomSheet(
+    Map<String, dynamic> item, {
+    String? infoNotice,
+  }) async {
     final itemKey = _resolveItemKey(item);
     if (itemKey.isEmpty) {
-      Fluttertoast.showToast(msg: 'Invalid item key');
+      _showErrorSnackBar(
+        'Unable to adjust stock: invalid item record. Please refresh and try again.',
+      );
       return;
     }
 
     final name = (item['item_name'] ?? item['itemName'] ?? item['name'] ?? 'Item')
         .toString()
         .trim();
-    final sku = (item['sku'] ?? item['item_code'] ?? '').toString().trim();
+    final numericSku = (item['numeric_sku'] ?? '').toString().trim();
+    final legacySku = (item['sku'] ?? item['item_code'] ?? '').toString().trim();
+    final sku = numericSku.isNotEmpty ? numericSku : legacySku;
     final category = (item['category'] ?? '').toString().trim();
     final model = (item['model'] ?? '').toString().trim();
     final photoUrl = (item['photo_url'] ?? '').toString().trim();
@@ -504,6 +665,7 @@ class _StockInOutScreenState extends State<StockInOutScreen>
         isAdminApprovalPending: isApprovalPending,
         pendingApprovalComment: pendingApprovalComment,
         pendingApprovalRequestedBy: pendingApprovalRequestedBy,
+        infoNotice: infoNotice,
       ),
     );
 
@@ -632,6 +794,57 @@ class _StockInOutScreenState extends State<StockInOutScreen>
 
     return Column(
       children: [
+        if (_redirectNotice != null && _redirectNotice!.isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+            decoration: BoxDecoration(
+              color: Colors.amber.shade50,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.amber.shade300),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.info_outline_rounded,
+                    color: Colors.amber.shade900,
+                    size: 19,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _redirectNotice!,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.amber.shade900,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 18,
+                    color: Colors.amber.shade900,
+                  ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
+                  tooltip: 'Dismiss message',
+                  onPressed: () => setState(() => _redirectNotice = null),
+                ),
+              ],
+            ),
+          ),
+
         // Keyed Google-style Search + Barcode Scanner Bar
         Container(
           key: const ValueKey('stock_search_bar_container'),
@@ -950,10 +1163,14 @@ class _StockInOutScreenState extends State<StockInOutScreen>
                               (item['item_name'] ?? item['itemName'] ?? 'Item')
                                   .toString()
                                   .trim();
-                          final sku =
+                          final numericSku =
+                              (item['numeric_sku'] ?? '').toString().trim();
+                          final legacySku =
                               (item['sku'] ?? item['item_code'] ?? '')
                                   .toString()
                                   .trim();
+                          final sku =
+                              numericSku.isNotEmpty ? numericSku : legacySku;
                           final model = (item['model'] ?? '').toString().trim();
                           final category =
                               (item['category'] ?? '').toString().trim();
@@ -1740,6 +1957,7 @@ class _ItemStockBottomSheet extends StatefulWidget {
   final bool isAdminApprovalPending;
   final String pendingApprovalComment;
   final String pendingApprovalRequestedBy;
+  final String? infoNotice;
 
   const _ItemStockBottomSheet({
     required this.itemKey,
@@ -1758,6 +1976,7 @@ class _ItemStockBottomSheet extends StatefulWidget {
     this.isAdminApprovalPending = false,
     this.pendingApprovalComment = '',
     this.pendingApprovalRequestedBy = '',
+    this.infoNotice,
   });
 
   @override
@@ -1774,6 +1993,8 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
   late bool _isAdminApprovalPending;
   late String _pendingApprovalComment;
   late String _pendingApprovalRequestedBy;
+  String? _activeInfoNotice;
+  String? _submitErrorMessage;
   StreamSubscription<DatabaseEvent>? _approvalFlagSub;
   bool _isSubmitting = false;
 
@@ -1788,6 +2009,8 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
     _isAdminApprovalPending = widget.isAdminApprovalPending;
     _pendingApprovalComment = widget.pendingApprovalComment;
     _pendingApprovalRequestedBy = widget.pendingApprovalRequestedBy;
+    final trimmedNotice = widget.infoNotice?.trim() ?? '';
+    _activeInfoNotice = trimmedNotice.isNotEmpty ? trimmedNotice : null;
 
     if (widget.itemKey.trim().isNotEmpty) {
       _approvalFlagSub = FirebaseDatabase.instance
@@ -2025,13 +2248,12 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
     if (!mounted) return;
 
     if (!res.success) {
-      setState(() => _isSubmitting = false);
-      Fluttertoast.showToast(
-        msg: res.errorMessage ?? 'Stock update failed',
-        backgroundColor: Colors.red.shade700,
-        textColor: Colors.white,
-        toastLength: Toast.LENGTH_LONG,
-      );
+      setState(() {
+        _isSubmitting = false;
+        _submitErrorMessage = res.errorMessage?.trim().isNotEmpty == true
+            ? res.errorMessage!.trim()
+            : 'Stock update failed. Please check your internet connection and try again.';
+      });
       return;
     }
 
@@ -2115,6 +2337,111 @@ class _ItemStockBottomSheetState extends State<_ItemStockBottomSheet> {
                 ),
               ),
             ),
+
+            // Redirect notice banner (when navigated from Edit Item's read-only Quantity)
+            if (_activeInfoNotice != null && _activeInfoNotice!.isNotEmpty)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.amber.shade300),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(
+                        Icons.info_outline_rounded,
+                        color: Colors.amber.shade900,
+                        size: 19,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _activeInfoNotice!,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.amber.shade900,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: Colors.amber.shade900,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      tooltip: 'Dismiss message',
+                      onPressed: () => setState(() => _activeInfoNotice = null),
+                    ),
+                  ],
+                ),
+              ),
+
+            // Persistent submit error banner (never auto-hides quickly)
+            if (_submitErrorMessage != null && _submitErrorMessage!.isNotEmpty)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.red.shade300),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(
+                        Icons.error_outline_rounded,
+                        color: Colors.red.shade700,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _submitErrorMessage!,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.red.shade800,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: Colors.red.shade700,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      tooltip: 'Dismiss error',
+                      onPressed: () =>
+                          setState(() => _submitErrorMessage = null),
+                    ),
+                  ],
+                ),
+              ),
 
             // Admin Approval Pending banner at the very top when flagged
             if (_isAdminApprovalPending)
