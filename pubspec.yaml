@@ -80,6 +80,8 @@ dependencies:
   pdf: ^3.11.3
   barcode: ^2.2.9
   blue_thermal_printer: ^1.2.3
+  flutter_web_auth_2: ^4.1.0
+  device_info_plus: ^11.3.0
 
  
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
+import 'package:qfix_nitmo_new/helper/centauth_sso_service.dart';
 import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/screens/dashScreen/dashScreen.dart';
 import 'package:qfix_nitmo_new/screens/loginScreen/loginScreen.dart';
@@ -40,9 +41,16 @@ class _TabletSplashState extends State<TabletSplash>
   }
 
   Future<void> navigationPage() async {
-    final profile = await FirebaseAuthHelper.restoreSession();
+    final bool hasSession;
+    if (LoginScreen.useCentAuthSso) {
+      final ssoUser = await CentAuthSsoService.restoreSession();
+      hasSession = ssoUser != null;
+    } else {
+      final profile = await FirebaseAuthHelper.restoreSession();
+      hasSession = profile != null;
+    }
     if (!mounted) return;
-    if (profile != null) {
+    if (hasSession) {
       Navigator.popAndPushNamed(context, DashScreen.routeName);
     } else {
       Navigator.popAndPushNamed(context, LoginScreen.routeName);

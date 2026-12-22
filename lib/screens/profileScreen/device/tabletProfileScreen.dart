@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:qfix_nitmo_new/Constant/Slideanimation.dart';
 import 'package:qfix_nitmo_new/helper/ColorsRes.dart';
 import 'package:qfix_nitmo_new/helper/DesignConfig.dart';
+import 'package:qfix_nitmo_new/helper/centauth_sso_service.dart';
 import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/provider/locale_provider.dart';
@@ -297,6 +298,7 @@ class _TabletProfileScreenState extends State<TabletProfileScreen>
                                 TextButton(
                                   onPressed: () async {
                                     Navigator.pop(context);
+                                    await CentAuthSsoService.signOut();
                                     await FirebaseAuthHelper.signOut();
                                     if (!mounted) return;
                                     Navigator.pushNamedAndRemoveUntil(

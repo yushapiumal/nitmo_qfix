@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:localstorage/localstorage.dart';
+import 'package:qfix_nitmo_new/helper/centauth_sso_service.dart';
 
 /// Application user roles for Wijaya Holding Inventory.
 enum UserRole {
@@ -253,6 +254,9 @@ class FirebaseAuthHelper {
     final existing = FirebaseAuth.instance.currentUser;
     if (existing != null && !existing.isAnonymous) {
       return existing;
+    }
+    if (CentAuthSsoService.isAuthenticated) {
+      return await CentAuthSsoService.ensureFirebaseRtdbBridge();
     }
     return null;
   }

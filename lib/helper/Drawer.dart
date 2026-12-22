@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:localstorage/localstorage.dart';
 import 'package:qfix_nitmo_new/api/apiService.dart';
+import 'package:qfix_nitmo_new/helper/centauth_sso_service.dart';
 import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/l10n/app_localizations.dart';
 import 'package:qfix_nitmo_new/screens/aboutScreen/aboutScreen.dart';
@@ -75,6 +76,7 @@ class _CustomDrawerState extends State<CustomDrawer> {
   }
 
   Future<void> _performLogout(BuildContext context) async {
+    await CentAuthSsoService.signOut();
     await FirebaseAuthHelper.signOut();
     if (!context.mounted) return;
     Navigator.pushNamedAndRemoveUntil(
