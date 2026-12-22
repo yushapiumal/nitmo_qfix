@@ -10,6 +10,7 @@ class IndexedInventoryItem {
   final String name;
   final String sku;
   final String numericSku;
+  final List<String> skuHistory;
   final String model;
   final String category;
   final String subCategory;
@@ -22,6 +23,7 @@ class IndexedInventoryItem {
   final String nameLower;
   final String skuLower;
   final String numericSkuLower;
+  final Set<String> allSkusLower;
   final String modelLower;
   final String categoryLower;
   final String subCategoryLower;
@@ -38,7 +40,7 @@ class IndexedInventoryItem {
   final String compactSubCategory;
 
   /// Per-field normalized token & stem sets for weighted full-text scoring.
-  final Set<String> idTokens; // numeric_sku, SKU, model, cc_code
+  final Set<String> idTokens; // numeric_sku, sku_history, SKU, model, cc_code
   final Set<String> nameTokens; // item_name
   final Set<String> categoryTokens; // category, sub_category
   final Set<String> metaTokens; // location, locations, options, extra_options
@@ -51,6 +53,7 @@ class IndexedInventoryItem {
     required this.name,
     required this.sku,
     this.numericSku = '',
+    this.skuHistory = const [],
     required this.model,
     required this.category,
     required this.subCategory,
@@ -62,6 +65,7 @@ class IndexedInventoryItem {
     required this.nameLower,
     required this.skuLower,
     this.numericSkuLower = '',
+    this.allSkusLower = const {},
     required this.modelLower,
     required this.categoryLower,
     required this.subCategoryLower,
@@ -442,6 +446,19 @@ class ItemSearchIndex {
           .toString()
           .trim();
       final numericSku = (data['numeric_sku'] ?? '').toString().trim();
+      final skuHistory = <String>[];
+      final rawHistory = data['sku_history'];
+      if (rawHistory is List) {
+        for (final entry in rawHistory) {
+          final s = (entry ?? '').toString().trim();
+          if (s.isNotEmpty) skuHistory.add(s);
+        }
+      } else if (rawHistory is Map) {
+        for (final entry in rawHistory.values) {
+          final s = (entry ?? '').toString().trim();
+          if (s.isNotEmpty) skuHistory.add(s);
+        }
+      }
       final sku = (data['sku'] ??
               data['item_code'] ??
               data['itemCode'] ??
@@ -539,7 +556,8 @@ class ItemSearchIndex {
         }
       });
 
-      final idText = '$numericSku $sku $model $ccCode'.trim();
+      final skuHistoryText = skuHistory.join(' ');
+      final idText = '$numericSku $skuHistoryText $sku $model $ccCode'.trim();
       final catText = '$category $subCategory'.trim();
       final metaText = metaParts.join(' ');
       final descText = descParts.join(' ');
@@ -560,6 +578,16 @@ class ItemSearchIndex {
       if (compactSku.length >= 2) idTokens.add(compactSku);
       if (compactModel.length >= 2) idTokens.add(compactModel);
       if (compactCc.length >= 2) idTokens.add(compactCc);
+
+      final allSkusLower = <String>{
+        if (numericSku.isNotEmpty) numericSku.toLowerCase(),
+        if (sku.isNotEmpty) sku.toLowerCase(),
+        for (final h in skuHistory) h.toLowerCase(),
+      };
+      for (final h in skuHistory) {
+        final compactHist = h.toLowerCase().replaceAll(_nonAlnum, '');
+        if (compactHist.length >= 2) idTokens.add(compactHist);
+      }
 
       final allTokens = <String>{
         ...idTokens,
@@ -606,6 +634,7 @@ class ItemSearchIndex {
           name: name,
           sku: sku,
           numericSku: numericSku,
+          skuHistory: skuHistory,
           model: model,
           category: category,
           subCategory: subCategory,
@@ -617,6 +646,7 @@ class ItemSearchIndex {
           nameLower: nameLower,
           skuLower: skuLower,
           numericSkuLower: numericSkuLower,
+          allSkusLower: allSkusLower,
           modelLower: modelLower,
           categoryLower: categoryLower,
           subCategoryLower: subCategoryLower,
@@ -976,6 +1006,7 @@ class ItemSearchIndex {
     // 1. Exact full-field matches (highest priority)
     if (entry.numericSkuLower == query ||
         entry.skuLower == query ||
+        entry.allSkusLower.contains(query) ||
         entry.modelLower == query ||
         entry.nameLower == query) {
       score += 1200;
@@ -989,6 +1020,7 @@ class ItemSearchIndex {
       score += 650;
     } else if (entry.numericSkuLower.startsWith(query) ||
         entry.skuLower.startsWith(query) ||
+        entry.allSkusLower.any((s) => s.startsWith(query)) ||
         entry.modelLower.startsWith(query)) {
       score += 620;
     } else if (entry.nameLower.contains(' $query')) {
@@ -997,6 +1029,7 @@ class ItemSearchIndex {
       score += 420;
     } else if (entry.numericSkuLower.contains(query) ||
         entry.skuLower.contains(query) ||
+        entry.allSkusLower.any((s) => s.contains(query)) ||
         entry.modelLower.contains(query)) {
       score += 400;
     } else if (entry.categoryLower.contains(query) ||

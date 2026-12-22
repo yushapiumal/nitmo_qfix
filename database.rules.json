@@ -15,6 +15,14 @@
         ".read": "auth != null",
         ".write": "auth != null"
       },
+      "sku_registry": {
+        ".read": "auth != null",
+        ".indexOn": ["item_key"],
+        "$skuCode": {
+          ".write": "auth != null && (!data.exists() || data.child('item_key').val() == newData.child('item_key').val())",
+          ".validate": "newData.hasChildren(['item_key']) && newData.child('item_key').isString() && newData.child('item_key').val().length > 0"
+        }
+      },
       "stock_logs": {
         ".read": "auth != null",
         ".indexOn": ["item_key", "type", "created_at"],

@@ -152,14 +152,15 @@ class BarcodePrinterHelper {
     return count.clamp(0, 9999);
   }
 
-  /// Extracts the barcode string, preferring the short unique `numeric_sku`
-  /// for thicker, faster-scanning labels, and falling back to `sku` / `item_code`.
+  /// Extracts the barcode string, always preferring the item's LATEST
+  /// `numeric_sku` (or latest entry in `sku_history`) for thicker, faster-scanning
+  /// labels, and falling back to `sku` / `item_code`.
   static String extractBarcodeValue(Map data) {
-    final numericSku = (data['numeric_sku'] ?? '').toString().trim();
-    if (numericSku.isNotEmpty &&
-        !numericSku.startsWith('-') &&
-        RegExp(r'^[\x20-\x7E]+$').hasMatch(numericSku)) {
-      return numericSku;
+    final latestSku = NumericSkuHelper.extractLatestSku(data);
+    if (latestSku.isNotEmpty &&
+        !latestSku.startsWith('-') &&
+        RegExp(r'^[\x20-\x7E]+$').hasMatch(latestSku)) {
+      return latestSku;
     }
 
     final sku = (data['sku'] ?? data['item_code'] ?? data['code'] ?? '').toString().trim();
@@ -194,10 +195,16 @@ class BarcodePrinterHelper {
       final allocated = await NumericSkuHelper.ensureNumericSkuForItem(
         itemKey: resolvedKey,
         category: category,
+        itemData: data,
       );
       if (allocated != null && allocated.isNotEmpty) {
         try {
           data['numeric_sku'] = allocated;
+          data['sku_history'] = NumericSkuHelper.buildUpdatedSkuHistory(
+            existingHistory: NumericSkuHelper.extractSkuHistory(data),
+            previousSku: (data['sku'] ?? data['item_code'] ?? '').toString(),
+            newNumericSku: allocated,
+          );
         } catch (_) {}
       }
     }

@@ -122,6 +122,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
 
   // Short unique numeric SKU (3-digit Category + 4-digit Item, e.g. 1740005)
   String _existingNumericSku = '';
+  List<String> _existingSkuHistory = [];
   String _originalCategory = '';
   String? _previewNumericSku;
   Timer? _numericSkuDebounce;
@@ -165,6 +166,14 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
     final String copyableCode = isUpdatingForCategory
         ? (_previewNumericSku ?? _existingNumericSku)
         : (isLocked ? _existingNumericSku : (_previewNumericSku ?? ''));
+    final List<String> previousSkus = isEditMode
+        ? _existingSkuHistory
+            .where((code) =>
+                code.trim().isNotEmpty &&
+                code.trim().toLowerCase() !=
+                    _existingNumericSku.trim().toLowerCase())
+            .toList()
+        : const [];
 
     final Color bgColor = isUpdatingForCategory
         ? Colors.amber.shade50
@@ -190,69 +199,131 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: borderColor),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            isUpdatingForCategory ? Icons.sync_alt_rounded : Icons.tag_rounded,
-            color: accentColor,
-            size: 22,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
+          Row(
+            children: [
+              Icon(
+                isUpdatingForCategory
+                    ? Icons.sync_alt_rounded
+                    : Icons.tag_rounded,
+                color: accentColor,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isUpdatingForCategory
+                          ? 'Numeric SKU (Adds New for Category)'
+                          : (isLocked
+                              ? 'Latest Numeric SKU (Auto)'
+                              : 'Numeric SKU (Auto)'),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: accentColor,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      displayCode,
+                      style: TextStyle(
+                        fontSize: isUpdatingForCategory ? 15 : 17,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: isUpdatingForCategory ? 0.8 : 1.4,
+                        color: textColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: accentColor,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
                   isUpdatingForCategory
-                      ? 'Numeric SKU (Updates for New Category)'
-                      : (isLocked ? 'Numeric SKU' : 'Numeric SKU (Auto)'),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
+                      ? 'ADDS NEW'
+                      : (isLocked ? 'LATEST' : 'AUTO'),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (copyableCode.isNotEmpty)
+                IconButton(
+                  tooltip: 'Copy SKU',
+                  icon: Icon(
+                    Icons.copy_rounded,
+                    size: 18,
                     color: accentColor,
                   ),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: copyableCode));
+                    Fluttertoast.showToast(msg: 'Copied $copyableCode');
+                  },
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  displayCode,
-                  style: TextStyle(
-                    fontSize: isUpdatingForCategory ? 15 : 17,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: isUpdatingForCategory ? 0.8 : 1.4,
-                    color: textColor,
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: accentColor,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              isUpdatingForCategory ? 'UPDATES' : (isLocked ? 'LOCKED' : 'AUTO'),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
+          if (isUpdatingForCategory) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Previous SKU ($_existingNumericSku) stays reserved for scanning. Latest SKU will be printed.',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Colors.amber.shade900,
               ),
             ),
-          ),
-          if (copyableCode.isNotEmpty)
-            IconButton(
-              tooltip: 'Copy SKU',
-              icon: Icon(
-                Icons.copy_rounded,
-                size: 18,
+          ],
+          if (previousSkus.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Previous SKUs (kept & scannable):',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
                 color: accentColor,
               ),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: copyableCode));
-                Fluttertoast.showToast(msg: 'Copied $copyableCode');
-              },
             ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: previousSkus
+                  .map(
+                    (oldSku) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.85),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: borderColor),
+                      ),
+                      child: Text(
+                        oldSku,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: textColor,
+                          letterSpacing: 0.6,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
         ],
       ),
     );
@@ -417,6 +488,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         _pendingApprovalComment = AdminApprovalHelper.getComment(item);
         _pendingApprovalRequestedBy = AdminApprovalHelper.getRequestedBy(item);
         _existingNumericSku = NumericSkuHelper.extractFromMap(item);
+        _existingSkuHistory = NumericSkuHelper.extractAllSkus(item);
         _originalCategory = (item['category'] ?? '').toString().trim();
 
         final editKey = (widget.editKey ??
@@ -1379,12 +1451,15 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
             newCategory: newCategory,
           );
 
-      final String previousNumericSku = _existingNumericSku;
+      final String previousNumericSku = isEditing ? _existingNumericSku : '';
+      final String previousSkuInput =
+          isEditing ? itemCodeController.text.trim() : '';
       String finalNumericSku = isEditing ? _existingNumericSku : '';
       bool skuReallocated = false;
       if (needsNewNumericSku) {
         final allocated = await NumericSkuHelper.allocateNextNumericSku(
           newCategory,
+          reserveForItemKey: newKey,
         );
         if (allocated != null && allocated.isNotEmpty) {
           finalNumericSku = allocated;
@@ -1425,6 +1500,23 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         itemCodeController.text = finalNumericSku;
       }
 
+      // Keep ALL previous SKUs without removing them; latest SKU is always last.
+      final List<String> finalSkuHistory =
+          NumericSkuHelper.buildUpdatedSkuHistory(
+        existingHistory: isEditing ? _existingSkuHistory : const [],
+        previousNumericSku: previousNumericSku,
+        previousSku: previousSkuInput,
+        newNumericSku: finalNumericSku.isNotEmpty ? finalNumericSku : finalSku,
+      );
+
+      if (finalSkuHistory.isNotEmpty) {
+        await NumericSkuHelper.reserveSkusForItem(
+          itemKey: newKey,
+          skus: finalSkuHistory,
+          category: newCategory,
+        );
+      }
+
       final String currentUserName = (storage.getItem('user_name') ??
               storage.getItem('name') ??
               storage.getItem('userId') ??
@@ -1438,6 +1530,7 @@ class _MobileNewItemScreenState extends State<MobileNewItemScreen>
         'item_code': finalSku,
         'itemTag': finalSku,
         if (finalNumericSku.isNotEmpty) 'numeric_sku': finalNumericSku,
+        if (finalSkuHistory.isNotEmpty) 'sku_history': finalSkuHistory,
         'item_name': itemNameController.text.trim(),
         if (!isEditing) 'quantity': quantityController.text.trim(),
         if (!isEditing)

@@ -13,6 +13,7 @@ import 'package:qfix_nitmo_new/helper/firebase_auth_helper.dart';
 import 'package:qfix_nitmo_new/helper/firebase_storage_helper.dart';
 import 'package:qfix_nitmo_new/helper/item_search_helper.dart';
 import 'package:qfix_nitmo_new/helper/items_storage_helper.dart';
+import 'package:qfix_nitmo_new/helper/numeric_sku_helper.dart';
 import 'package:qfix_nitmo_new/helper/stock_log_helper.dart';
 import 'package:qfix_nitmo_new/helper/suggestions_helper.dart';
 import 'package:qfix_nitmo_new/helper/admin_approval_helper.dart';
@@ -542,17 +543,41 @@ class _StockInOutScreenState extends State<StockInOutScreen>
     if (code.isEmpty) return null;
     final lower = code.toLowerCase();
 
+    // 1. Check locally cached items across latest numeric_sku, sku, item_code,
+    //    _key, AND all previous SKUs preserved in sku_history.
     for (final item in _allItems) {
-      final numericSku =
-          (item['numeric_sku'] ?? '').toString().trim().toLowerCase();
-      final sku = (item['sku'] ?? '').toString().trim().toLowerCase();
-      final itemCode = (item['item_code'] ?? '').toString().trim().toLowerCase();
-      final key = _resolveItemKey(item).toLowerCase();
-      if (numericSku == lower || sku == lower || itemCode == lower || key == lower) {
+      if (NumericSkuHelper.matchesAnySku(item, code) ||
+          _resolveItemKey(item).toLowerCase() == lower) {
         return item;
       }
     }
 
+    // 2. O(1) lookup via 1-to-1 sku_registry (finds item even when scanning an old SKU)
+    try {
+      final reservedItemKey = await NumericSkuHelper.lookupItemKeyBySku(code);
+      if (reservedItemKey != null && reservedItemKey.isNotEmpty) {
+        final localHit = _allItems.where(
+          (it) => _resolveItemKey(it) == reservedItemKey,
+        );
+        if (localHit.isNotEmpty) {
+          return localHit.first;
+        }
+        final resp = await FirebaseAuthHelper.rtdbGet(
+          '/vijaya_holding/items/$reservedItemKey.json',
+          timeout: const Duration(seconds: 6),
+        );
+        if (resp.statusCode == 200 && resp.body.trim() != 'null') {
+          final decoded = jsonDecode(resp.body);
+          if (decoded is Map) {
+            final item = Map<String, dynamic>.from(decoded);
+            item['_key'] = reservedItemKey;
+            return item;
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 3. Fallback query for older items not yet registered in sku_registry
     for (final field in const ['numeric_sku', 'sku']) {
       try {
         final snap = await FirebaseDatabase.instance
@@ -590,7 +615,19 @@ class _StockInOutScreenState extends State<StockInOutScreen>
 
     if (found != null) {
       HapticFeedback.mediumImpact();
-      await _openItemStockBottomSheet(found);
+      final latestSku = NumericSkuHelper.extractLatestSku(found);
+      final scannedTrimmed = scannedCode.trim();
+      final matchedOldSku = latestSku.isNotEmpty &&
+          scannedTrimmed.toLowerCase() != latestSku.toLowerCase() &&
+          NumericSkuHelper.extractPreviousSkus(found).any(
+            (s) => s.toLowerCase() == scannedTrimmed.toLowerCase(),
+          );
+      await _openItemStockBottomSheet(
+        found,
+        infoNotice: matchedOldSku
+            ? 'Matched via previous SKU $scannedTrimmed • Latest SKU: $latestSku'
+            : null,
+      );
     } else {
       _showErrorSnackBar(
         'No item found for "$scannedCode". Please check the barcode or SKU and try again.',

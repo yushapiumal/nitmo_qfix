@@ -1384,6 +1384,10 @@
                 class="w-full px-3 py-2 bg-teal-50 border border-teal-200 text-teal-900 rounded-lg text-xs font-mono font-bold tracking-wider cursor-default"
               />
               <p id="editNumericSkuHint" class="hidden mt-1 text-[10.5px] font-semibold text-amber-700"></p>
+              <div id="editSkuHistoryWrap" class="hidden mt-1.5">
+                <p class="text-[10px] font-semibold text-slate-500 mb-1">Previous SKUs (kept &amp; scannable):</p>
+                <div id="editSkuHistoryList" class="flex flex-wrap gap-1"></div>
+              </div>
             </div>
 
             <div>
@@ -1909,6 +1913,10 @@
           <div class="flex items-center justify-between py-1.5 border-b border-slate-100">
             <span class="text-slate-500 font-medium">SKU / Code:</span>
             <span id="drawerSku" class="font-mono font-bold text-slate-800"></span>
+          </div>
+          <div id="drawerSkuHistoryRow" class="hidden flex items-start justify-between gap-2 py-1.5 border-b border-slate-100">
+            <span class="text-slate-500 font-medium shrink-0">Previous SKUs:</span>
+            <div id="drawerSkuHistory" class="flex flex-wrap justify-end gap-1"></div>
           </div>
           <div class="flex items-center justify-between py-1.5 border-b border-slate-100">
             <span class="text-slate-500 font-medium">Stock Quantity:</span>

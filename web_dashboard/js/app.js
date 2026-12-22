@@ -688,6 +688,7 @@ function applyFilters(resetPage = false) {
       const name = String(it.item_name || '').toLowerCase();
       const numericSku = String(it.numeric_sku || '').toLowerCase();
       const sku = String(it.sku || it.item_code || '').toLowerCase();
+      const allSkus = extractAllSkusWeb(it).map((s) => s.toLowerCase());
       const category = String(it.category || '').toLowerCase();
       const subCat = String(it.sub_category || '').toLowerCase();
       const model = String(it.model || '').toLowerCase();
@@ -699,6 +700,7 @@ function applyFilters(resetPage = false) {
       return name.includes(currentSearchQuery) ||
         numericSku.includes(currentSearchQuery) ||
         sku.includes(currentSearchQuery) ||
+        allSkus.some((s) => s.includes(currentSearchQuery)) ||
         category.includes(currentSearchQuery) ||
         subCat.includes(currentSearchQuery) ||
         model.includes(currentSearchQuery) ||
@@ -1691,19 +1693,34 @@ async function applyBulkCategory() {
   const now = Date.now();
   const basePath = window.currentDbPath || 'vijaya_holding/items';
   const multiUpdates = {};
+  const historyByKey = new Map();
 
   keys.forEach((key) => {
     multiUpdates[`${basePath}/${key}/category`] = newCategory;
     const newSku = allocatedByKey.get(key);
+    const it = itemByKey.get(key);
     if (newSku) {
+      const updatedHistory = buildUpdatedSkuHistoryWeb({
+        existingHistory: extractSkuHistoryWeb(it),
+        previousNumericSku: String(it?.numeric_sku || '').trim(),
+        previousSku: String(it?.sku || it?.item_code || '').trim(),
+        newNumericSku: newSku,
+      });
+      historyByKey.set(key, updatedHistory);
       multiUpdates[`${basePath}/${key}/numeric_sku`] = newSku;
       multiUpdates[`${basePath}/${key}/sku`] = newSku;
       multiUpdates[`${basePath}/${key}/item_code`] = newSku;
       multiUpdates[`${basePath}/${key}/itemTag`] = newSku;
+      multiUpdates[`${basePath}/${key}/sku_history`] = updatedHistory;
     }
     multiUpdates[`${basePath}/${key}/updated_at`] = now;
     multiUpdates[`${basePath}/${key}/updated_by`] = 'admin';
   });
+
+  // Reserve all previous + new SKUs 1-to-1 in sku_registry
+  for (const [key, hist] of historyByKey.entries()) {
+    await reserveSkusForItemWeb(key, hist, newCategory);
+  }
 
   // 1. Update local state & cache immediately
   const keySet = new Set(keys);
@@ -1716,6 +1733,7 @@ async function applyBulkCategory() {
         it.sku = newSku;
         it.item_code = newSku;
         it.itemTag = newSku;
+        it.sku_history = historyByKey.get(it._key) || [newSku];
       }
       it.updated_at = now;
       it.updated_by = 'admin';
@@ -2116,9 +2134,160 @@ async function allocateNumericSkuBatchWeb(rawCategory, count) {
   }
 }
 
-async function allocateNextNumericSkuWeb(rawCategory) {
-  const batch = await allocateNumericSkuBatchWeb(rawCategory, 1);
-  return batch.length > 0 ? batch[0] : '';
+function rtdbSkuRegistryKeyWeb(rawSku) {
+  const trimmed = String(rawSku || '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/[.#$\[\]\/]+/g, '_');
+}
+
+function extractSkuHistoryWeb(item) {
+  if (!item || typeof item !== 'object') return [];
+  const raw = item.sku_history;
+  const result = [];
+  const seen = new Set();
+  const addCode = (val) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    const lower = s.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      result.push(s);
+    }
+  };
+  if (Array.isArray(raw)) {
+    raw.forEach(addCode);
+  } else if (raw && typeof raw === 'object') {
+    Object.keys(raw)
+      .sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0))
+      .forEach((k) => addCode(raw[k]));
+  } else if (typeof raw === 'string' && raw.trim()) {
+    raw.split(',').forEach(addCode);
+  }
+  return result;
+}
+
+function buildUpdatedSkuHistoryWeb({
+  existingHistory = [],
+  previousNumericSku = '',
+  previousSku = '',
+  newNumericSku = '',
+} = {}) {
+  const ordered = [];
+  const seen = new Set();
+  const appendUnique = (raw) => {
+    const clean = String(raw || '').trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      ordered.push(clean);
+    }
+  };
+  (existingHistory || []).forEach(appendUnique);
+  appendUnique(previousSku);
+  appendUnique(previousNumericSku);
+
+  const latest = String(newNumericSku || '').trim();
+  if (latest) {
+    const latestLower = latest.toLowerCase();
+    const filtered = ordered.filter((c) => c.toLowerCase() !== latestLower);
+    filtered.push(latest);
+    return filtered;
+  }
+  return ordered;
+}
+
+function extractAllSkusWeb(item) {
+  if (!item || typeof item !== 'object') return [];
+  const latestNum = String(item.numeric_sku || '').trim();
+  const primarySku = String(item.sku || item.item_code || item.itemTag || '').trim();
+  return buildUpdatedSkuHistoryWeb({
+    existingHistory: extractSkuHistoryWeb(item),
+    previousSku: primarySku,
+    previousNumericSku: latestNum,
+    newNumericSku: latestNum,
+  });
+}
+
+function extractPreviousSkusWeb(item) {
+  const all = extractAllSkusWeb(item);
+  if (all.length <= 1) return [];
+  const latest = String(item?.numeric_sku || all[all.length - 1] || '').trim().toLowerCase();
+  return all.filter((c) => c.toLowerCase() !== latest);
+}
+
+function renderSkuHistoryChipsWeb(containerEl, wrapperEl, previousSkus) {
+  if (!containerEl || !wrapperEl) return;
+  if (!previousSkus || previousSkus.length === 0) {
+    containerEl.innerHTML = '';
+    wrapperEl.classList.add('hidden');
+    return;
+  }
+  containerEl.innerHTML = previousSkus
+    .map(
+      (code) =>
+        `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10.5px] font-semibold">${escapeHtml(code)}</span>`
+    )
+    .join('');
+  wrapperEl.classList.remove('hidden');
+}
+
+async function lookupSkuOwnerWeb(skuCode) {
+  const safeKey = rtdbSkuRegistryKeyWeb(skuCode);
+  if (!safeKey || !firebaseDb) return '';
+  try {
+    const snap = await firebaseDb.ref(`vijaya_holding/sku_registry/${safeKey}`).once('value');
+    const val = snap.val();
+    return val && typeof val === 'object' ? String(val.item_key || '').trim() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+async function reserveSkusForItemWeb(itemKey, skus, category = '') {
+  const cleanKey = String(itemKey || '').trim();
+  if (!cleanKey || !firebaseDb) return;
+  const unique = Array.from(new Set((skus || []).map((s) => String(s || '').trim()).filter(Boolean)));
+  for (const code of unique) {
+    const safeSku = rtdbSkuRegistryKeyWeb(code);
+    if (!safeSku) continue;
+    try {
+      await firebaseDb.ref(`vijaya_holding/sku_registry/${safeSku}`).transaction((current) => {
+        if (current && typeof current === 'object') {
+          const existingOwner = String(current.item_key || '').trim();
+          if (existingOwner && existingOwner !== cleanKey) {
+            return; // abort: reserved 1-to-1 for another item
+          }
+          return current;
+        }
+        return {
+          item_key: cleanKey,
+          sku: code,
+          ...(category ? { category: String(category).trim() } : {}),
+          reserved_at: Date.now(),
+        };
+      });
+    } catch (e) {
+      console.warn('reserveSkusForItemWeb notice:', code, e);
+    }
+  }
+}
+
+async function allocateNextNumericSkuWeb(rawCategory, reserveForItemKey = '') {
+  const ownerKey = String(reserveForItemKey || '').trim();
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const batch = await allocateNumericSkuBatchWeb(rawCategory, 1);
+    const allocated = batch.length > 0 ? batch[0] : '';
+    if (!allocated) return '';
+    if (!ownerKey) return allocated;
+    const existingOwner = await lookupSkuOwnerWeb(allocated);
+    if (existingOwner && existingOwner !== ownerKey) {
+      continue;
+    }
+    await reserveSkusForItemWeb(ownerKey, [allocated], rawCategory);
+    return allocated;
+  }
+  return '';
 }
 
 async function saveNewItem(e) {
@@ -2184,7 +2353,7 @@ async function saveNewItem(e) {
   const priorityVal = document.getElementById('addPriorityPrice').value.trim();
   const techVal = document.getElementById('addTechnicianPrice').value.trim();
   const categoryVal = normalizeCategoryName(document.getElementById('addCategory').value) || 'GENERAL';
-  const numericSkuVal = await allocateNextNumericSkuWeb(categoryVal);
+  const numericSkuVal = await allocateNextNumericSkuWeb(categoryVal, newKey);
   const addNumInput = document.getElementById('addNumericSku');
   if (addNumInput && numericSkuVal) addNumInput.value = numericSkuVal;
   const subCategoryVal = document.getElementById('addSubCategory').value.trim();
@@ -2195,6 +2364,13 @@ async function saveNewItem(e) {
   const descVal = document.getElementById('addDescription').value.trim();
   const timestamp = Date.now();
   const finalNewSku = numericSkuVal || sku;
+  const initialSkuHistory = buildUpdatedSkuHistoryWeb({
+    previousSku: sku,
+    newNumericSku: finalNewSku,
+  });
+  if (initialSkuHistory.length > 0) {
+    await reserveSkusForItemWeb(newKey, initialSkuHistory, categoryVal);
+  }
 
   const newItemPayload = {
     _key: newKey,
@@ -2206,6 +2382,7 @@ async function saveNewItem(e) {
     item_code: finalNewSku,
     itemTag: finalNewSku,
     ...(numericSkuVal ? { numeric_sku: numericSkuVal } : {}),
+    ...(initialSkuHistory.length > 0 ? { sku_history: initialSkuHistory } : {}),
     category: categoryVal,
     sub_category: subCategoryVal,
     model: modelVal,
@@ -2503,6 +2680,11 @@ function openEditModal(key) {
   editOriginalCategory = String(item.category || '').trim();
   editOriginalNumericSku = String(item.numeric_sku || '').trim();
   setEditNumericSkuVisualState('locked', editOriginalNumericSku);
+  renderSkuHistoryChipsWeb(
+    document.getElementById('editSkuHistoryList'),
+    document.getElementById('editSkuHistoryWrap'),
+    extractPreviousSkusWeb(item)
+  );
   document.getElementById('editCategory').value = item.category || '';
   document.getElementById('editSubCategory').value = item.sub_category || '';
   document.getElementById('editModel').value = item.model || '';
@@ -2802,7 +2984,7 @@ async function saveItemEdit(e) {
   let skuReallocated = false;
   if (needsNewNumericSku) {
     saveText.textContent = "Generating SKU...";
-    const allocated = await allocateNextNumericSkuWeb(cleanEditCat);
+    const allocated = await allocateNextNumericSkuWeb(cleanEditCat, key);
     if (allocated) {
       editNumericSku = allocated;
       skuReallocated = Boolean(origNumericSku && allocated !== origNumericSku);
@@ -2829,6 +3011,17 @@ async function saveItemEdit(e) {
     document.getElementById('editSku').value = editNumericSku;
   }
 
+  // Keep ALL previous SKUs without removing them; latest SKU is always last.
+  const updatedSkuHistory = buildUpdatedSkuHistoryWeb({
+    existingHistory: extractSkuHistoryWeb(existingItemObj),
+    previousNumericSku: origNumericSku,
+    previousSku: existingSkuInput,
+    newNumericSku: editNumericSku || finalEditSku,
+  });
+  if (updatedSkuHistory.length > 0) {
+    await reserveSkusForItemWeb(key, updatedSkuHistory, cleanEditCat);
+  }
+
   const updatedPayload = {
     item_name: document.getElementById('editItemName').value.trim(),
     itemName: document.getElementById('editItemName').value.trim(),
@@ -2836,6 +3029,7 @@ async function saveItemEdit(e) {
     item_code: finalEditSku,
     itemTag: finalEditSku,
     ...(editNumericSku ? { numeric_sku: editNumericSku } : {}),
+    ...(updatedSkuHistory.length > 0 ? { sku_history: updatedSkuHistory } : {}),
     category: cleanEditCat,
     sub_category: document.getElementById('editSubCategory').value.trim(),
     model: document.getElementById('editModel').value.trim(),
@@ -2953,6 +3147,11 @@ function openDetailDrawer(itemOrKey) {
   activeDrawerItem = item;
   document.getElementById('drawerItemName').textContent = item.item_name || 'Item Details';
   document.getElementById('drawerSku').textContent = item.numeric_sku || item.sku || item.item_code || '-';
+  renderSkuHistoryChipsWeb(
+    document.getElementById('drawerSkuHistory'),
+    document.getElementById('drawerSkuHistoryRow'),
+    extractPreviousSkusWeb(item)
+  );
   document.getElementById('drawerQty').textContent = `${item.quantity || item.itemQuantity || 0} ${item.uom || ''}`;
   document.getElementById('drawerPrice').textContent = `Rs. ${item.price || item.itemRetailPrice || 0}`;
   document.getElementById('drawerWorkInPrice').textContent = item.work_in_price ? `Rs. ${item.work_in_price}` : '-';
@@ -3449,12 +3648,14 @@ function renderQtUpdateItems() {
     const name = String(it.item_name || '').toLowerCase();
     const numericSku = String(it.numeric_sku || '').toLowerCase();
     const sku = String(it.sku || it.item_code || '').toLowerCase();
+    const allSkus = extractAllSkusWeb(it).map((s) => s.toLowerCase());
     const category = String(it.category || '').toLowerCase();
     const model = String(it.model || '').toLowerCase();
     const loc = String(it.location || '').toLowerCase();
     return name.includes(qtSearchQuery) ||
            numericSku.includes(qtSearchQuery) ||
            sku.includes(qtSearchQuery) ||
+           allSkus.some((s) => s.includes(qtSearchQuery)) ||
            category.includes(qtSearchQuery) ||
            model.includes(qtSearchQuery) ||
            loc.includes(qtSearchQuery);

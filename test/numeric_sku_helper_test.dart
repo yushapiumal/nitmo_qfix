@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qfix_nitmo_new/helper/barcode_printer_helper.dart';
+import 'package:qfix_nitmo_new/helper/item_search_helper.dart';
 import 'package:qfix_nitmo_new/helper/numeric_sku_helper.dart';
 
 void main() {
@@ -156,6 +157,70 @@ void main() {
         labelSize: BarcodeLabelSize.label40x25,
       );
       expect(tspl40, contains(',3,3,"1740005"'));
+    });
+  });
+
+  group('Multi-SKU history, latest print & one-by-one scanning', () {
+    test('preserves previous SKUs without removing them when category changes', () {
+      // Initial SKU in Cat A
+      final step1 = NumericSkuHelper.buildUpdatedSkuHistory(
+        newNumericSku: '1010001',
+      );
+      expect(step1, ['1010001']);
+
+      // Category changed to Cat B -> old SKU kept, new SKU appended as latest
+      final step2 = NumericSkuHelper.buildUpdatedSkuHistory(
+        existingHistory: step1,
+        previousNumericSku: '1010001',
+        newNumericSku: '1020001',
+      );
+      expect(step2, ['1010001', '1020001']);
+
+      // Category changed again to Cat C -> all previous SKUs preserved
+      final step3 = NumericSkuHelper.buildUpdatedSkuHistory(
+        existingHistory: step2,
+        previousNumericSku: '1020001',
+        newNumericSku: '1030001',
+      );
+      expect(step3, ['1010001', '1020001', '1030001']);
+    });
+
+    test('always prints the latest SKU while scanning matches every historical SKU one by one', () {
+      final item = <String, dynamic>{
+        '_key': 'item-A',
+        'item_name': 'LED PANEL 12W',
+        'numeric_sku': '1030001',
+        'sku': '1030001',
+        'sku_history': ['1010001', '1020001', '1030001'],
+      };
+
+      // Always prints the latest SKU
+      expect(BarcodePrinterHelper.extractBarcodeValue(item), '1030001');
+      expect(NumericSkuHelper.extractLatestSku(item), '1030001');
+      expect(NumericSkuHelper.extractPreviousSkus(item), ['1010001', '1020001']);
+
+      // Scanning any old or latest SKU one-by-one matches this exact item
+      expect(NumericSkuHelper.matchesAnySku(item, '1010001'), isTrue);
+      expect(NumericSkuHelper.matchesAnySku(item, '1020001'), isTrue);
+      expect(NumericSkuHelper.matchesAnySku(item, '1030001'), isTrue);
+      expect(NumericSkuHelper.matchesAnySku(item, '9999999'), isFalse);
+
+      // Search index also finds the item via any previous or latest SKU
+      final index = ItemSearchIndex();
+      index.rebuild([
+        item,
+        {
+          '_key': 'item-B',
+          'item_name': 'OTHER CAPACITOR',
+          'numeric_sku': '2050001',
+          'sku': '2050001',
+          'sku_history': ['2050001'],
+        },
+      ]);
+
+      expect(index.search('1010001').items.first['_key'], 'item-A');
+      expect(index.search('1020001').items.first['_key'], 'item-A');
+      expect(index.search('1030001').items.first['_key'], 'item-A');
     });
   });
 }
